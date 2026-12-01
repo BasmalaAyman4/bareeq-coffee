@@ -1,5 +1,6 @@
 import { useCopy } from '@/i18n/i18n-provider';
 import { CoffeeStory } from '@/features/home/components/coffee-story';
+import { V60Story } from '@/features/home/components/v60-story';
 import { FeaturedCategories } from '@/features/home/components/featured-categories';
 import { Hero } from '@/features/home/components/hero';
 import { MenuStory } from '@/features/home/components/menu-story';
@@ -33,6 +34,7 @@ export function Home() {
         </span>
       </div>
       <MenuStory />
+      <V60Story />
       <CoffeeStory />
       <FeaturedCategories />
       <VisitCafe />

@@ -1,4 +1,5 @@
 import { useI18n } from '@/i18n/i18n-provider';
+import { useCopy } from '@/i18n/i18n-provider';
 import { catalogLabel } from '@/i18n/catalog-label';
 import { useMenu } from '@/features/catalog/hooks/use-menu';
 import { api } from '@/services/api';
@@ -6,6 +7,7 @@ import { money } from '@/lib/money';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 export function DailyReport() {
+  const tr = useCopy();
   const { isArabic, language } = useI18n();
   const label = (en: string, ar: string) => (isArabic ? ar : en);
   const menu = useMenu();
@@ -88,7 +90,7 @@ export function DailyReport() {
               <strong>
                 {r.collected_minor === undefined
                   ? '—'
-                  : money(r.collected_minor)}
+                  : tr(money(r.collected_minor))}
               </strong>
               <small>
                 {label(
@@ -111,7 +113,9 @@ export function DailyReport() {
             ).map(([key, en, ar]) => (
               <div className="staff-line" key={key}>
                 <span>{label(en, ar)}</span>
-                <strong>{r[key] === undefined ? '—' : money(r[key])}</strong>
+                <strong>
+                  {r[key] === undefined ? '—' : tr(money(r[key]))}
+                </strong>
               </div>
             ))}
             <p className="small-note">

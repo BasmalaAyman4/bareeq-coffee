@@ -54,6 +54,9 @@ const plugin = {
       if (p.startsWith('@/')) p = path.join(root, 'src', p.slice(2));
       else if (!path.isAbsolute(p) && !p.startsWith('.')) {
         try {
+          if (p === 'three') {
+            return { path: path.join(root, 'node_modules/three/build/three.module.js'), namespace: 'local' };
+          }
           p = createRequire(
             args.importer || path.join(root, 'package.json'),
           ).resolve(p);
@@ -122,9 +125,19 @@ const { render, pageTitles } = await import(
   pathToFileURL(path.join(root, 'dist/render.cjs')).href
 );
 fs.cpSync('public', 'dist', { recursive: true });
+// Separate entry keeps Three.js and the 3D assets out of checkout/staff bundles.
+const ritual = await esbuild.build({
+  ...common,
+  entryPoints: ['src/ritual/main.tsx'],
+  platform: 'browser',
+  format: 'esm',
+});
+fs.writeFileSync('dist/ritual/ritual.js', ritual.outputFiles[0].contents);
 fs.writeFileSync(
   'dist/style.css',
-  fs.readFileSync('src/styles/globals.css', 'utf8'),
+  fs.readFileSync('src/styles/globals.css', 'utf8') +
+    '\n' +
+    fs.readFileSync('src/styles/v60-story.css', 'utf8'),
 );
 execFileSync(
   process.execPath,
@@ -189,8 +202,14 @@ if (process.env.DEPLOY_TARGET === 'github-pages') {
             .replaceAll('"/cashier"', '"/bareeq-coffee/cashier"');
         } else if (entry.name.endsWith('.webmanifest')) {
           source = source
-            .replaceAll('"start_url":"/founder"', '"start_url":"/bareeq-coffee/founder/"')
-            .replaceAll('"start_url": "/founder"', '"start_url": "/bareeq-coffee/founder/"')
+            .replaceAll(
+              '"start_url":"/founder"',
+              '"start_url":"/bareeq-coffee/founder/"',
+            )
+            .replaceAll(
+              '"start_url": "/founder"',
+              '"start_url": "/bareeq-coffee/founder/"',
+            )
             .replaceAll('"id":"/founder"', '"id":"/bareeq-coffee/founder"')
             .replaceAll('"id": "/founder"', '"id": "/bareeq-coffee/founder"');
         }
