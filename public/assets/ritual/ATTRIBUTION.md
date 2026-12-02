@@ -9,3 +9,11 @@
 
 CC0: https://creativecommons.org/publicdomain/zero/1.0/
 CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+
+## Derived assets
+
+- `studio-warm.hdr` — Poly Haven "Wooden Studio 04" (CC0), white-balanced and warmed
+  for Bareeq's palette by `scripts/grade-ritual-hdr.mjs`. Original kept as `studio.hdr`.
+- Coffee beans in the V60 grind scene are procedural geometry (no third-party asset).
+- V60 dripper, glass server and gooseneck kettle in the pour scene are procedural
+  (smooth lathe geometry) — the low-poly `brewing.glb` is no longer loaded by the site.

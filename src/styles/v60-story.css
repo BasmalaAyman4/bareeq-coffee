@@ -264,7 +264,8 @@
 
 /* ── Motion mode (scroll-driven sticky) ─────────────── */
 .v60-motion {
-  height: 340svh;
+  /* Extra runway so the grind scene can breathe before the brew begins. */
+  height: 400svh;
 }
 
 .v60-motion .v60-stage {
@@ -431,7 +432,7 @@
   }
 
   .v60-motion {
-    height: 300svh;
+    height: 340svh;
   }
 
   .v60-motion .v60-layout {
@@ -679,5 +680,124 @@
   .v60-scene * {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+
+/* ── 3D grind scene (lazy WebGL, desktop + capable mobile) ───────────── */
+.v60-grind {
+  position: absolute;
+  inset: -12% -20% -5%;
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.9s ease,
+    transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+  /* Beans arrive from above: dissolve the canvas edge, never clip it. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 16%);
+}
+.v60-grind canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+.v60-story[data-grind='live'] .v60-grind[data-phase='grind'] {
+  opacity: 1;
+}
+.v60-story[data-grind='live'] .v60-grind[data-phase='after'] {
+  opacity: 0;
+  transform: translateY(-4%) scale(0.97);
+}
+/* The 3D scene casts its own contact shadow; drop the 2D floor shadow. */
+.v60-story[data-grind='live']:not([data-chapter='2']) .v60-ground {
+  opacity: 0;
+}
+/* While the 3D grinder is on screen, the 2D brewing set waits in the wings. */
+.v60-story[data-grind='live']
+  .v60-scene:is([data-step='0'], [data-step='1'])
+  .v60-equipment {
+  opacity: 0;
+  transform: translateY(6%) scale(0.96);
+}
+.v60-story[data-grind='live']
+  .v60-scene:is([data-step='0'], [data-step='1'])
+  .v60-grounds-fall {
+  opacity: 0;
+}
+@media (max-width: 700px) {
+  .v60-grind {
+    inset: -16% -26% -6%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .v60-grind {
+    display: none;
+  }
+}
+
+/* Live 3D owns the whole brewing story; the 2D set stays hidden throughout. */
+.v60-story[data-grind='live'] .v60-scene {
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+
+/* ── Step rail (grind → bloom → pour → bag) ──────────────────────────── */
+.v60-rail {
+  display: flex;
+  gap: clamp(0.9rem, 2.2vw, 2rem);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.v60-rail li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  position: relative;
+  padding-top: 0.55rem;
+  opacity: 0.45;
+  transition: opacity 0.5s ease;
+}
+.v60-rail li::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.35;
+  transform-origin: left center;
+  transition:
+    opacity 0.5s ease,
+    background-color 0.5s ease,
+    height 0.5s ease;
+}
+[dir='rtl'] .v60-rail li::before {
+  transform-origin: right center;
+}
+.v60-rail li b {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.v60-rail li[data-state='done'] {
+  opacity: 0.7;
+}
+.v60-rail li[data-state='active'] {
+  opacity: 1;
+  color: var(--v60-maroon, #6b1620);
+}
+.v60-rail li[data-state='active']::before {
+  height: 2px;
+  opacity: 1;
+}
+@media (max-width: 700px) {
+  .v60-rail {
+    gap: 0.7rem;
+  }
+  .v60-rail li:not([data-state='active']) b {
+    display: none;
   }
 }

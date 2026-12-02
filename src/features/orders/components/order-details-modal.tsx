@@ -6,6 +6,8 @@ import { api } from '@/services/api';
 import type { DashboardController } from '@/features/dashboard/hooks/use-dashboard';
 import { useI18n } from '@/i18n/i18n-provider';
 import { OrderAmounts } from './order-amounts';
+import { useState } from 'react';
+import { CounterReceipt } from '@/features/counter/components/counter-receipt';
 export function OrderDetailsModal({
   founder,
   setError,
@@ -31,6 +33,14 @@ export function OrderDetailsModal({
   const tr = useCopy();
 
   const { t, isArabic } = useI18n();
+  const [printOrderId, setPrintOrderId] = useState<string | null>(null);
+  if (printOrderId && selected?.id === printOrderId)
+    return (
+      <CounterReceipt
+        orderId={printOrderId}
+        onClose={() => setPrintOrderId(null)}
+      />
+    );
   return (
     <Dialog
       open={!!selected}
@@ -53,6 +63,14 @@ export function OrderDetailsModal({
             {tr(selected.fulfillment.replace('_', ' '))}
           </p>
           <p>{selected.notes}</p>
+          {selected.source === 'cashier' && (
+            <button
+              className="button outline"
+              onClick={() => setPrintOrderId(selected.id)}
+            >
+              {isArabic ? 'طباعة الريسيت' : 'Print receipt'}
+            </button>
+          )}
           {selected.fulfillment === 'delivery' && (
             <div className="my-3 rounded-xl border border-bareeq-espresso/15 p-3">
               <strong>{isArabic ? 'عنوان التوصيل' : 'Delivery address'}</strong>

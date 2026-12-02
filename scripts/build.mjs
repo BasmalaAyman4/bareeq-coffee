@@ -55,7 +55,10 @@ const plugin = {
       else if (!path.isAbsolute(p) && !p.startsWith('.')) {
         try {
           if (p === 'three') {
-            return { path: path.join(root, 'node_modules/three/build/three.module.js'), namespace: 'local' };
+            return {
+              path: path.join(root, 'node_modules/three/build/three.module.js'),
+              namespace: 'local',
+            };
           }
           p = createRequire(
             args.importer || path.join(root, 'package.json'),
@@ -101,6 +104,7 @@ const common = {
   define: {
     'process.env.NODE_ENV': '"production"',
     __PUBLIC_CONFIG__: JSON.stringify(publicConfig),
+    __ASSET_VERSION__: JSON.stringify(assetVersion),
   },
   jsx: 'automatic',
   logLevel: 'warning',
@@ -133,6 +137,17 @@ const ritual = await esbuild.build({
   format: 'esm',
 });
 fs.writeFileSync('dist/ritual/ritual.js', ritual.outputFiles[0].contents);
+// Lazy V60 grind scene: loaded on demand by the home page, never in app.js.
+const grind = await esbuild.build({
+  ...common,
+  entryPoints: ['src/ritual/v60-grind.tsx'],
+  platform: 'browser',
+  format: 'esm',
+});
+fs.writeFileSync(
+  'dist/assets/ritual/v60-grind.js',
+  grind.outputFiles[0].contents,
+);
 fs.writeFileSync(
   'dist/style.css',
   fs.readFileSync('src/styles/globals.css', 'utf8') +

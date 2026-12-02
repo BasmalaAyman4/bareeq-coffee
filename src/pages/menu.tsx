@@ -151,11 +151,7 @@ export function MenuPage({ category: initial = 'All' }: { category?: string }) {
           </Button>
         </div>
       )}
-      <p className="menu-note">
-        {tr(
-          'Drink artwork is illustrative where original photography is unavailable. Availability and final pricing are checked at checkout.',
-        )}
-      </p>
+     
     </div>
   );
 }

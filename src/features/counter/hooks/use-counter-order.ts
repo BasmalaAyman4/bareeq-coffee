@@ -14,6 +14,8 @@ export function useCounterOrder() {
   const [payment, setPayment] = useState<'cash' | 'card'>('cash');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [receiptOrderId, setReceiptOrderId] = useState<string | null>(null);
+  const [lastOrderId, setLastOrderId] = useState<string | null>(null);
   const pendingSubmission = useRef<{
     signature: string;
     key: string;
@@ -155,6 +157,8 @@ export function useCounterOrder() {
         return;
       }
       setLines([]);
+      setLastOrderId(result.id);
+      setReceiptOrderId(result.id);
       pendingSubmission.current = null;
       setMessage(`Order #${result.number} is now in the active queue.`);
     } catch (error) {
@@ -170,6 +174,9 @@ export function useCounterOrder() {
 
   return {
     menu,
+    receiptOrderId,
+    setReceiptOrderId,
+    lastOrderId,
     category,
     setCategory,
     search,

@@ -3,6 +3,7 @@ import { gsap } from 'gsap';
 import { ArrowDown, ArrowUpRight } from 'lucide-react';
 import { useI18n } from '@/i18n/i18n-provider';
 import Link from '@/router';
+import { V60Grind } from './v60-grind';
 import { V60Scene } from './v60-scene';
 
 /** Native sticky choreography with a separately bounded live brewing layer. */
@@ -10,6 +11,8 @@ export function V60Story() {
   const root = useRef<HTMLElement>(null);
   const [chapter, setChapter] = useState(0);
   const [stage, setStage] = useState(0);
+  // True only once the lazy 3D grind scene has rendered its first frames.
+  const [grindLive, setGrindLive] = useState(false);
   const { isArabic } = useI18n();
   const copy = isArabic
     ? [
@@ -146,17 +149,25 @@ export function V60Story() {
     };
   }, []);
 
+  const steps = isArabic
+    ? ['الطحن', 'التفتّح', 'السكب', 'بريق']
+    : ['Grind', 'Bloom', 'Pour', 'Bareeq'];
+  // Stages 0-1 grind, 2-3 bloom, 4-5 pour, 6 the bean package.
+  const step = stage <= 1 ? 0 : stage <= 3 ? 1 : stage <= 5 ? 2 : 3;
+  const watermark = ['GRIND', 'BLOOM', 'POUR', 'BAREEQ'][step];
+
   return (
     <section
       ref={root}
       className="v60-story"
       data-chapter={chapter}
+      data-grind={grindLive ? 'live' : 'off'}
       aria-label={isArabic ? 'رحلة قهوة بريق' : 'The Bareeq coffee ritual'}
     >
       <div className="v60-stage">
         <div className="v60-topline">
           <span>BAREEQ · {isArabic ? 'حكاية قهوة' : 'THE COFFEE RITUAL'}</span>
-          <span dir="ltr">V60 / 01—03</span>
+          <span dir="ltr">V60 / 0{step + 1}—04</span>
         </div>
         <div className="v60-layout">
           <div className="v60-copy">
@@ -175,9 +186,16 @@ export function V60Story() {
             </Link>
           </div>
           <div className="v60-art" aria-hidden="true">
-            <span className="v60-type">{chapter === 2 ? 'BAREEQ' : 'V60'}</span>
+            <span className="v60-type">
+              {grindLive || chapter === 2
+                ? watermark
+                : chapter === 2
+                  ? 'BAREEQ'
+                  : 'V60'}
+            </span>
             <div className="v60-orbit" />
             <div className="v60-ground" />
+            <V60Grind stage={stage} sectionRef={root} onLive={setGrindLive} />
             <V60Scene stage={stage} />
             <img
               className="v60-bag"
@@ -198,7 +216,18 @@ export function V60Story() {
             <ArrowDown size={15} />
             {isArabic ? 'كمّل الحكاية مع التمرير' : 'SCROLL TO BREW THE STORY'}
           </span>
-          <span dir="ltr">0{chapter + 1} — 03</span>
+          <ol className="v60-rail" aria-label={isArabic ? 'الخطوات' : 'Steps'}>
+            {steps.map((label, i) => (
+              <li
+                key={label}
+                data-state={i < step ? 'done' : i === step ? 'active' : 'next'}
+                aria-current={i === step ? 'step' : undefined}
+              >
+                <span dir="ltr">0{i + 1}</span>
+                <b>{label}</b>
+              </li>
+            ))}
+          </ol>
         </div>
         <div className="v60-progress" aria-hidden="true">
           <span />
