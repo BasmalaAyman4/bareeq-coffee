@@ -41,11 +41,7 @@ export function useOrderAlerts({
   }, [userId, founder]);
   useEffect(() => {
     if (!allowed || !orders.data) return;
-    const actionable = orders.data.filter((o) =>
-      founder
-        ? o.status === 'awaiting_payment_verification'
-        : cashierActionableOrder(o),
-    );
+    const actionable = orders.data.filter(cashierActionableOrder);
     const fresh = actionable.filter((o) => !seen.current.has(o.id));
     for (const o of actionable) seen.current.add(o.id);
     if (fresh.length) {
@@ -55,8 +51,8 @@ export function useOrderAlerts({
         ]);
       setAlert(
         isArabic
-          ? `${fresh.length} ${founder ? 'طلبات مراجعة تحويل جديدة' : 'طلبات موقع جديدة'}`
-          : `${fresh.length} ${founder ? 'payment verification request(s)' : 'new online order(s)'}`,
+          ? `${fresh.length} طلبات موقع جديدة`
+          : `${fresh.length} new online order(s)`,
       );
       if (initialized.current) notifications.ring();
     }

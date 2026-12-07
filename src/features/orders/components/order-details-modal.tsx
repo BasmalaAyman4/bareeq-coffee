@@ -1,23 +1,28 @@
-import { useCopy } from '@/i18n/i18n-provider';
+import { useCopy, useI18n } from '@/i18n/i18n-provider';
+import { formatQuantity } from '@/lib/number-format';
 import { Dialog } from '@/components/ui/modal';
-import { money } from '@/lib/money';
-import { api } from '@/services/api';
-
+import { UIButton } from '@/components/ui/button';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { NoticeBanner } from '@/components/ui/feedback';
+import { useMoney } from '@/i18n/use-money';
+import {
+  paymentStatus,
+  isPaymentCollected,
+  statusLabel,
+  statusTone,
+} from '@/features/orders/order-display';
 import type { DashboardController } from '@/features/dashboard/hooks/use-dashboard';
-import { useI18n } from '@/i18n/i18n-provider';
 import { OrderAmounts } from './order-amounts';
 import { useState } from 'react';
 import { CounterReceipt } from '@/features/counter/components/counter-receipt';
+
 export function OrderDetailsModal({
-  founder,
-  setError,
-  busy,
   selected,
   setSelected,
-  receipt,
   setReceipt,
-  run,
+  busy,
   transition,
+  collectPayment,
 }: Pick<
   DashboardController,
   | 'founder'
@@ -29,18 +34,22 @@ export function OrderDetailsModal({
   | 'setReceipt'
   | 'run'
   | 'transition'
+  | 'collectPayment'
 >) {
   const tr = useCopy();
-
-  const { t, isArabic } = useI18n();
+  const money = useMoney(selected?.currency);
+  const { t, isArabic, language } = useI18n();
   const [printOrderId, setPrintOrderId] = useState<string | null>(null);
-  if (printOrderId && selected?.id === printOrderId)
+
+  if (printOrderId && selected?.id === printOrderId) {
     return (
       <CounterReceipt
         orderId={printOrderId}
         onClose={() => setPrintOrderId(null)}
       />
     );
+  }
+
   return (
     <Dialog
       open={!!selected}
@@ -52,103 +61,170 @@ export function OrderDetailsModal({
       }}
     >
       {selected && (
-        <>
-          <p className="eyebrow">
-            {tr('Order #')}
-            {selected.number}
-          </p>
-          <h2>{selected.customer_name}</h2>
-          <p>
-            <bdi>{selected.phone}</bdi> · {tr(selected.source)} ·{' '}
-            {tr(selected.fulfillment.replace('_', ' '))}
-          </p>
-          <p>{selected.notes}</p>
+        <div className="grid gap-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-solid border-[#EFE9E3] bg-[#FAF7F4] p-4">
+            <div>
+              <strong className="block text-base font-extrabold text-[#211613]">
+                {selected.customer_name || t('counterSale')}
+              </strong>
+              <p className="!mt-1 text-xs text-[#7A6E68]">
+                <bdi>{selected.phone}</bdi> · {tr(selected.source)} ·{' '}
+                {tr(selected.fulfillment.replace('_', ' '))}
+              </p>
+              {selected.notes && (
+                <p className="!mt-1.5 text-xs text-[#4A3B36]">
+                  {selected.notes}
+                </p>
+              )}
+            </div>
+            <StatusBadge tone={statusTone(selected.status, selected)} dot>
+              {tr(statusLabel(selected.status, selected))}
+            </StatusBadge>
+          </div>
+
           {selected.source === 'cashier' && (
-            <button
-              className="button outline"
-              onClick={() => setPrintOrderId(selected.id)}
-            >
-              {isArabic ? 'طباعة الريسيت' : 'Print receipt'}
-            </button>
+            <div>
+              <UIButton
+                tone="outline"
+                size="sm"
+                leadingIcon="printer"
+                onClick={() => setPrintOrderId(selected.id)}
+              >
+                {isArabic ? 'طباعة الريسيت' : 'Print receipt'}
+              </UIButton>
+            </div>
           )}
+
           {selected.fulfillment === 'delivery' && (
-            <div className="my-3 rounded-xl border border-bareeq-espresso/15 p-3">
-              <strong>{isArabic ? 'عنوان التوصيل' : 'Delivery address'}</strong>
-              <p className="whitespace-pre-wrap">{selected.delivery_address}</p>
+            <div className="rounded-xl border border-solid border-[#EFE9E3] bg-[#FAF7F4] p-3.5 text-xs">
+              <strong className="block text-[#4B1519]">
+                {isArabic ? 'عنوان التوصيل' : 'Delivery address'}
+              </strong>
+              <p className="!mt-1 whitespace-pre-wrap text-[#3D2E29]">
+                {selected.delivery_address}
+              </p>
             </div>
           )}
-          {selected.order_items.map((i: any) => (
-            <div className="staff-line" key={i.id}>
-              <span>
-                {i.quantity} × {tr(i.product_name)} {tr(i.variant_name ?? '')}
-                <small>
-                  {i.order_item_modifiers
-                    .map((m: any) => tr(m.name))
-                    .join(', ')}
-                </small>
-              </span>
-              <strong>{tr(money(i.line_minor))}</strong>
-            </div>
-          ))}
+
+          <div className="divide-y divide-[#EFE9E3] rounded-2xl border border-solid border-[#EFE9E3] bg-white px-4">
+            {selected.order_items.map((i: any) => (
+              <div
+                className="flex items-start justify-between gap-3 py-3 text-sm"
+                key={i.id}
+              >
+                <span>
+                  <strong className="text-[#211613]">
+                    {formatQuantity(i.quantity, language)} ×{' '}
+                    {tr(i.product_name)} {tr(i.variant_name ?? '')}
+                  </strong>
+                  {i.order_item_modifiers?.length > 0 && (
+                    <small className="mt-0.5 block text-xs text-[#7A6E68]">
+                      {i.order_item_modifiers
+                        .map((m: any) => tr(m.name))
+                        .join(', ')}
+                    </small>
+                  )}
+                </span>
+                <strong className="shrink-0 text-[#4B1519]">
+                  {tr(money(i.line_minor))}
+                </strong>
+              </div>
+            ))}
+          </div>
+
           <OrderAmounts
             itemsMinor={selected.total_minor - (selected.delivery_minor ?? 0)}
             deliveryMinor={selected.delivery_minor ?? 0}
             totalMinor={selected.total_minor}
+            currency={selected.currency}
           />
-          {founder && selected.payment_method === 'instapay' && (
-            <>
-              <button
-                className="button outline"
-                disabled={busy}
-                onClick={() =>
-                  run(async () => {
-                    const r = await api('receipt', { id: selected.id });
-                    if (r.deleted) {
-                      setReceipt('');
-                      setError(
-                        'Receipt expired or is not uploaded. Order and payment history remain saved.',
-                      );
-                    } else setReceipt(r.url);
-                  })
-                }
-              >
-                {t('view')} {tr('receipt')}
-              </button>
-              {receipt && (
-                <img
-                  className="receipt-image"
-                  src={receipt}
-                  alt={tr('Customer payment receipt')}
-                />
-              )}
-              {selected.status === 'awaiting_payment_verification' && (
-                <>
-                  <p className="verification-note">
-                    {tr('Verify the actual incoming transfer for')}{' '}
-                    {tr(money(selected.total_minor))}{' '}
-                    {tr('before confirming. A screenshot is evidence only.')}
-                  </p>
-                  <div className="staff-actions">
-                    <button
-                      disabled={busy}
-                      className="button"
-                      onClick={() => transition(selected, 'new')}
-                    >
-                      {t('confirm')} {t('payment').toLowerCase()}
-                    </button>
-                    <button
-                      disabled={busy}
-                      className="button outline"
-                      onClick={() => transition(selected, 'payment_rejected')}
-                    >
-                      {t('reject')} {t('payment').toLowerCase()}
-                    </button>
-                  </div>
-                </>
-              )}
-            </>
+
+          <div className="flex items-center justify-between gap-2 border-t pt-3">
+            <span>
+              {isArabic ? 'حالة التحصيل' : 'Payment collection'} —{' '}
+              {selected.payment_method}
+            </span>
+            <StatusBadge
+              tone={isPaymentCollected(selected) ? 'success' : 'neutral'}
+            >
+              {isPaymentCollected(selected)
+                ? isArabic
+                  ? 'محصل'
+                  : 'Collected'
+                : isArabic
+                  ? 'غير محصل'
+                  : 'Uncollected'}
+            </StatusBadge>
+          </div>
+          {['awaiting_receipt', 'awaiting_payment_verification'].includes(
+            selected.status,
+          ) && (
+            <NoticeBanner tone="warning" icon="alertTriangle">
+              {isArabic
+                ? 'طلب تاريخي من نظام الدفع السابق. لم يتم اعتباره مدفوعًا.'
+                : 'Historical order from the discontinued payment flow. It has not been marked as paid.'}
+            </NoticeBanner>
           )}
-        </>
+          {selected.source === 'web' && (
+            <div className="flex flex-wrap gap-2">
+              {selected.payment_collection_mode === 'on_delivery' &&
+                ['ready', 'completed'].includes(selected.status) &&
+                paymentStatus(selected) === 'unpaid' && (
+                  <UIButton
+                    disabled={busy}
+                    onClick={() => collectPayment(selected)}
+                  >
+                    {isArabic
+                      ? 'تسجيل تحصيل المبلغ'
+                      : 'Record payment collection'}
+                  </UIButton>
+                )}
+              {selected.status === 'new' && (
+                <UIButton
+                  disabled={busy}
+                  onClick={() => transition(selected, 'accepted')}
+                >
+                  {isArabic ? 'قبول الطلب' : 'Accept order'}
+                </UIButton>
+              )}
+              {selected.status === 'accepted' && (
+                <UIButton
+                  disabled={busy}
+                  onClick={() => transition(selected, 'preparing')}
+                >
+                  {isArabic ? 'بدء التحضير' : 'Start preparation'}
+                </UIButton>
+              )}
+              {selected.status === 'preparing' && (
+                <UIButton
+                  disabled={busy}
+                  onClick={() => transition(selected, 'ready')}
+                >
+                  {isArabic ? 'جاهز للتسليم' : 'Mark ready'}
+                </UIButton>
+              )}
+              {selected.status === 'ready' && (
+                <UIButton
+                  disabled={busy || !isPaymentCollected(selected)}
+                  onClick={() => transition(selected, 'completed')}
+                >
+                  {isArabic ? 'إكمال الطلب' : 'Complete order'}
+                </UIButton>
+              )}
+              {['new', 'accepted', 'preparing', 'ready'].includes(
+                selected.status,
+              ) && (
+                <UIButton
+                  tone="secondary"
+                  disabled={busy}
+                  onClick={() => transition(selected, 'cancelled')}
+                >
+                  {isArabic ? 'إلغاء الطلب' : 'Cancel order'}
+                </UIButton>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </Dialog>
   );

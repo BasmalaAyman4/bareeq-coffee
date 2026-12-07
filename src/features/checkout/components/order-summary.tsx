@@ -1,4 +1,5 @@
 import { useCopy } from '@/i18n/i18n-provider';
+import { formatQuantity } from '@/lib/number-format';
 import Link from '@/router';
 import { useI18n } from '@/i18n/i18n-provider';
 import { OrderAmounts } from '@/features/orders/components/order-amounts';
@@ -34,22 +35,28 @@ export function OrderSummary({
 >) {
   const tr = useCopy();
 
-  const { isArabic } = useI18n();
+  const { isArabic, language } = useI18n();
   return (
     <aside className="order-summary">
       <h2>{isArabic ? 'ملخص الطلب' : 'Order summary'}</h2>
       <dl>
         <div>
           <dt>{isArabic ? 'عدد المنتجات' : 'Item count'}</dt>
-          <dd>{cart.reduce((n, l) => n + l.quantity, 0)}</dd>
+          <dd>
+            {formatQuantity(
+              cart.reduce((n, l) => n + l.quantity, 0),
+              language,
+            )}
+          </dd>
         </div>
       </dl>
       <OrderAmounts
         itemsMinor={quote?.items_minor ?? subtotal}
         deliveryMinor={quote?.delivery_minor ?? deliveryMinor}
         totalMinor={quote?.total_minor ?? estimatedTotal}
+        currency={quote?.currency}
       />
-      {quote ? (
+      {staff && quote ? (
         <>
           <p>
             {isArabic

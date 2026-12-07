@@ -1,4 +1,7 @@
-export const money = (minor: number) =>
-  new Intl.NumberFormat('en-EG', { style: 'currency', currency: 'EGP' }).format(
-    minor / 100,
-  );
+import site from '@/data/site.json';
+import { formatMoneyMinor, type DisplayNumber } from './number-format';
+export const money = (
+  minor: DisplayNumber,
+  currency = site.currency,
+  locale?: string,
+) => formatMoneyMinor(minor, currency, locale);

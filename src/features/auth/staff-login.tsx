@@ -41,8 +41,8 @@ export function StaffLogin({
 
   const { t } = useI18n();
   return (
-    <main className="staff-login !grid !min-h-screen !max-w-none !place-items-center !bg-bareeq-cream/55 !p-5 sm:!p-8">
-      <section className="w-full max-w-md overflow-hidden rounded-[2rem] border border-bareeq-espresso/10 bg-bareeq-ivory p-6 shadow-bareeq sm:p-9">
+    <main className="staff-login founder-ui !grid !min-h-screen !max-w-none !place-items-center !bg-bareeq-cream/55 !p-5 sm:!p-8">
+      <section className="w-full max-w-md overflow-hidden rounded-[2rem] border border-solid border-bareeq-espresso/10 bg-bareeq-ivory p-6 shadow-bareeq sm:p-9">
         <Link
           className="mb-8 inline-flex items-center gap-2 rounded-xl px-2 py-1.5 text-sm font-bold text-bareeq-espresso/65 transition hover:bg-bareeq-blush/45 hover:text-bareeq-burgundy"
           href="/"
@@ -114,8 +114,8 @@ export function StaffLogin({
                 className="!h-12 !rounded-2xl !text-base"
                 type="text"
                 inputMode="numeric"
-                pattern="10|00"
-                maxLength={2}
+                pattern="[0-9]{2,12}"
+                maxLength={12}
                 required
                 autoComplete="username"
                 placeholder={t('staffCode')}
@@ -155,6 +155,7 @@ export function StaffLogin({
               </p>
             )}
             <UIButton
+              type="submit"
               className="!mt-2 !h-12 !w-full !rounded-2xl !text-base"
               loading={busy}
             >

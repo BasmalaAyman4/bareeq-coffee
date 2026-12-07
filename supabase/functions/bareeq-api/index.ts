@@ -24,7 +24,21 @@ const hash = async (s: string) =>
     .join('');
 async function rpc(name: string, args: Record<string, unknown>) {
   const { data, error } = await db.rpc(name, args);
-  if (error) throw new Error(error.message);
+  if (error) {
+    const failure = new Error(error.message);
+    if (
+      error.message === 'INSUFFICIENT_STOCK' &&
+      (name === 'bareeq_create' || name === 'bareeq_transition')
+    ) {
+      try {
+        const shortages = JSON.parse(error.details ?? '[]');
+        if (Array.isArray(shortages)) Object.assign(failure, { shortages });
+      } catch {
+        /* Keep the stock error if no structured details are available. */
+      }
+    }
+    throw failure;
+  }
   return data;
 }
 function dispatchNotifications() {
@@ -130,7 +144,7 @@ Deno.serve(async (req) => {
   const origin = req.headers.get('Origin') ?? '';
   const origins = (
     Deno.env.get('ALLOWED_ORIGINS') ??
-    'https://bareeq-coffee.web.app,https://bareeq-coffee.firebaseapp.com,https://basmalaayman4.github.io,http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://127.0.0.1:5175'
+    'https://basmalaayman4.github.io,http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://127.0.0.1:5175,http://127.0.0.1:5176'
   )
     .split(',')
     .filter(Boolean);
@@ -174,37 +188,7 @@ Deno.serve(async (req) => {
         const { data } = db.storage.from('menu-images').getPublicUrl(path);
         return Response.json({ url: data.publicUrl }, { headers });
       }
-      const id = req.headers.get('x-order-id') ?? '',
-        secret = req.headers.get('x-order-token') ?? '';
-      const order = await readOrder(id, secret);
-      if (order.status === 'awaiting_payment_verification') {
-        dispatchNotifications();
-        return Response.json(order, { headers });
-      }
-      if (order.status !== 'awaiting_receipt')
-        throw new Error('INVALID_TRANSITION');
-      // Re-encode instead of storing filenames, metadata or untrusted image payloads.
-      const image = await safeImage(req);
-      const path = `${id}/${crypto.randomUUID()}.jpg`;
-      const { error } = await db.storage
-        .from('receipts')
-        .upload(path, await image.encodeJPEG(80), {
-          contentType: 'image/jpeg',
-          upsert: false,
-        });
-      if (error) throw new Error('UPLOAD_FAILED');
-      try {
-        await rpc('bareeq_receipt', {
-          p_id: id,
-          p_token_hash: await hash(secret),
-          p_path: path,
-        });
-      } catch (e) {
-        await db.storage.from('receipts').remove([path]);
-        throw e;
-      }
-      dispatchNotifications();
-      return Response.json(await readOrder(id, secret), { headers });
+      throw new Error('PREPAYMENT_RETIRED');
     }
     const bodyReader = req.body!.getReader();
     let bodySize = 0;
@@ -236,10 +220,13 @@ Deno.serve(async (req) => {
         result = { publicKey: runtime.vapid_public ?? '' };
         break;
       }
-      case 'quote':
+      case 'quote': {
         object(body, ['action', 'order'], ['order']);
-        result = await rpc('bareeq_quote', { p: checkout(body.order) });
+        const p = checkout(body.order);
+        if (p.source === 'cashier') await staff(req);
+        result = await rpc('bareeq_quote', { p });
         break;
+      }
       case 'create': {
         object(
           body,
@@ -272,20 +259,17 @@ Deno.serve(async (req) => {
           }))
         )
           throw new Error('RATE_LIMITED');
-        const alias =
-          body.code === '10'
-            ? 'founder'
-            : body.code === '00'
-              ? 'cashier'
-              : null;
-        if (!alias) throw new Error('INVALID_CREDENTIALS');
+        const code = text(body.code, 12, 2);
+        if (!/^[0-9]{2,12}$/.test(code)) throw new Error('INVALID_CREDENTIALS');
+        const email = await rpc('bareeq_staff_login_email', { p_code: code });
+        if (!email) throw new Error('INVALID_CREDENTIALS');
         const authClient = createClient(
           Deno.env.get('SUPABASE_URL')!,
           Deno.env.get('SUPABASE_ANON_KEY')!,
           { auth: { persistSession: false, autoRefreshToken: false } },
         );
         const signed = await authClient.auth.signInWithPassword({
-          email: alias + '@staff.bareeq.invalid',
+          email,
           password: text(body.password, 128, 1),
         });
         if (signed.error || !signed.data.session)
@@ -303,13 +287,14 @@ Deno.serve(async (req) => {
       }
       case 'password': {
         object(body, ['action', 'password', 'target'], ['password']);
-        const a = await staff(req, true, true);
+        const a = await staff(req, false, true);
         const password = text(body.password, 128, 8);
         if (password === '12345678')
           throw new Error('CHOOSE_STRONGER_PASSWORD');
         let user = a.user;
         if (body.target === 'cashier') {
-          if (a.changeRequired) throw new Error('PASSWORD_CHANGE_REQUIRED');
+          if (a.role !== 'founder' || a.changeRequired)
+            throw new Error('FORBIDDEN');
           const found = await db
             .from('staff_roles')
             .select('user_id')
@@ -319,12 +304,102 @@ Deno.serve(async (req) => {
           user = found.data.user_id;
         } else if (body.target && body.target !== 'self')
           throw new Error('INVALID_TARGET');
+        if (user !== a.user)
+          await rpc('bareeq_password_done', { p_user: user, p_reset: true });
         const updated = await db.auth.admin.updateUserById(user, { password });
         if (updated.error) throw updated.error;
-        // Founder owns both staff passwords. A Cashier reset returns the
-        // operational account to service immediately, without a self-service
-        // password screen.
-        await rpc('bareeq_password_done', { p_user: user, p_reset: false });
+        if (user === a.user)
+          await rpc('bareeq_password_done', { p_user: user, p_reset: false });
+        result = { ok: true };
+        break;
+      }
+      case 'employee_create': {
+        object(
+          body,
+          [
+            'action',
+            'organization_id',
+            'code',
+            'full_name',
+            'phone',
+            'contact_email',
+            'password',
+            'all_branches',
+            'branch_ids',
+          ],
+          [
+            'organization_id',
+            'code',
+            'full_name',
+            'password',
+            'all_branches',
+            'branch_ids',
+          ],
+        );
+        const a = await staff(req, true);
+        if (
+          typeof body.all_branches !== 'boolean' ||
+          !Array.isArray(body.branch_ids) ||
+          body.branch_ids.length > 100
+        )
+          throw new Error('INVALID_BRANCH_ASSIGNMENT');
+        const password = text(body.password, 128, 12);
+        const args = {
+          p_org: uuid(body.organization_id),
+          p_actor: a.user,
+          p_session: a.session,
+          p_code: text(body.code, 12, 2),
+          p_name: text(body.full_name, 120, 1),
+          p_phone: text(body.phone ?? '', 50, 0),
+          p_email: text(body.contact_email ?? '', 254, 0),
+          p_all: body.all_branches,
+          p_branches: body.all_branches ? [] : body.branch_ids.map(uuid),
+        };
+        await rpc('bareeq_employee_validate', args);
+        const created = await db.auth.admin.createUser({
+          email: `${crypto.randomUUID()}@staff.bareeq.invalid`,
+          password,
+          email_confirm: true,
+        });
+        if (created.error || !created.data.user)
+          throw new Error('EMPLOYEE_CREATE_FAILED');
+        const user = created.data.user.id;
+        try {
+          await rpc('bareeq_employee_provision', { ...args, p_user: user });
+        } catch (error) {
+          // A failed/ambiguous response must not delete a committed employee.
+          const linked = await db
+            .from('staff_roles')
+            .select('user_id')
+            .eq('user_id', user)
+            .maybeSingle();
+          if (linked.error) throw new Error('EMPLOYEE_CREATION_UNCERTAIN');
+          if (!linked.data) {
+            await db.auth.admin.deleteUser(user);
+            throw error;
+          }
+        }
+        result = { user_id: user };
+        break;
+      }
+      case 'employee_reset': {
+        object(
+          body,
+          ['action', 'organization_id', 'user_id', 'password'],
+          ['organization_id', 'user_id', 'password'],
+        );
+        const a = await staff(req, true),
+          user = uuid(body.user_id),
+          password = text(body.password, 128, 12);
+        await rpc('bareeq_employee_reset_authorize', {
+          p_org: uuid(body.organization_id),
+          p_actor: a.user,
+          p_session: a.session,
+          p_user: user,
+        });
+        await rpc('bareeq_password_done', { p_user: user, p_reset: true });
+        const updated = await db.auth.admin.updateUserById(user, { password });
+        if (updated.error) throw new Error('EMPLOYEE_RESET_FAILED');
         result = { ok: true };
         break;
       }
@@ -339,6 +414,17 @@ Deno.serve(async (req) => {
           p_session: a.session,
         });
         if (body.next === 'new') dispatchNotifications();
+        break;
+      }
+      case 'collect_payment': {
+        object(body, ['action', 'id', 'reference'], ['id']);
+        const a = await staff(req);
+        result = await rpc('bareeq_collect_payment', {
+          p_id: uuid(body.id),
+          p_reference: text(body.reference ?? '', 120, 0),
+          p_user: a.user,
+          p_session: a.session,
+        });
         break;
       }
       case 'receipt': {
@@ -432,7 +518,14 @@ Deno.serve(async (req) => {
     const message = e instanceof Error ? e.message : 'REQUEST_FAILED';
     const safe = /^[A-Z_]+$/.test(message) ? message : 'REQUEST_FAILED';
     return Response.json(
-      { error: safe },
+      {
+        error: safe,
+        ...(safe === 'INSUFFICIENT_STOCK' &&
+        e instanceof Error &&
+        'shortages' in e
+          ? { shortages: e.shortages }
+          : {}),
+      },
       {
         status:
           safe === 'UNAUTHENTICATED' ? 401 : safe === 'FORBIDDEN' ? 403 : 400,

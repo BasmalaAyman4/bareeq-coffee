@@ -14,14 +14,14 @@ Machine-readable outcomes are saved in `docs/database-test-results.json` and `do
 
 ## Final operating checks after deployment
 
-These require a real browser/device and should be completed on the production domain after the latest function and Firebase builds are deployed:
+These require a real browser/device and should be completed on the production domain after the latest function and GitHub Pages builds are deployed:
 
 - Founder and Cashier first password change, sign-out and reset behavior.
 - Cash website order appearing once in the cashier queue with sound enabled.
 - InstaPay receipt upload, Founder confirmation and rejection, then cash-queue admission only after confirmation.
 - Founder receipt viewer with an actual transfer destination configured.
 - Browser offline/reconnect and dashboard closed/reopened queue recovery.
-- Firebase direct refresh of `/dashboard` (legacy `/founder` and `/cashier` aliases remain compatible).
+- GitHub Pages direct refresh of `/dashboard` (legacy `/founder` and `/cashier` aliases remain compatible).
 - iPhone Add to Home Screen, user permission flow, push deep link, and denied-permission fallback.
 - Scheduled retention after the configured period; it should delete only the private file and retain payment/audit/order records.
 

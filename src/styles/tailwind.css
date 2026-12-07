@@ -1,2 +1,40 @@
+@tailwind base;
+
+/* Zero-specificity scoped defaults for the Founder Dashboard & modal portals. */
+@layer base {
+  :where(.founder-ui *, .founder-ui ::before, .founder-ui ::after) {
+    box-sizing: border-box;
+    border-width: 0;
+    border-style: solid;
+    border-color: #e7dfd8;
+  }
+
+  :where(.founder-ui p) {
+    color: inherit;
+  }
+
+  :where(.founder-ui label) {
+    margin: 0;
+  }
+
+  :where(.founder-ui label input, .founder-ui label textarea, .founder-ui label select) {
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+
+  :where(.founder-ui select) {
+    font: inherit;
+  }
+}
+
 @tailwind components;
 @tailwind utilities;
+
+.dialog-scroll .inventory-form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  background: white;
+  padding-block: .75rem;
+  border-top: 1px solid #efe9e3;
+}

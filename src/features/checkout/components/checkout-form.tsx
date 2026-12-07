@@ -6,13 +6,14 @@ import { TextArea } from '@/components/ui/textarea';
 import { ImageUpload } from '@/components/ui/image-upload';
 import { useI18n } from '@/i18n/i18n-provider';
 import { api } from '@/services/api';
-import { money } from '@/lib/money';
+import { useMoney } from '@/i18n/use-money';
 import { fieldErrorMessage, type CheckoutField } from '../validation';
 import type { Controller } from '../hooks/use-checkout';
 import { useState } from 'react';
 
 export function CheckoutForm(c: Controller) {
   const { isArabic } = useI18n();
+  const money = useMoney();
   const [uploadError, setUploadError] = useState('');
   const label = (en: string, ar: string) => (isArabic ? ar : en);
   const change = (set: (value: string) => void, value: string) => {
@@ -164,8 +165,8 @@ export function CheckoutForm(c: Controller) {
               <p>
                 {c.quote
                   ? label(
-                      `Transfer exactly ${money(c.quote.total_minor)} and upload your receipt.`,
-                      `حوّل ${money(c.quote.total_minor)} وارفع صورة الإيصال.`,
+                      `Transfer exactly ${money(c.quote.total_minor, c.quote.currency)} and upload your receipt.`,
+                      `حوّل ${money(c.quote.total_minor, c.quote.currency)} وارفع صورة الإيصال.`,
                     )
                   : label(
                       `Estimated total: ${money(c.estimatedTotal)}. Review the current total below before transferring.`,
@@ -213,7 +214,7 @@ export function CheckoutForm(c: Controller) {
               onChange={(event) => change(c.setNotes, event.target.value)}
             />
           </Field>
-          <UIButton className="button" disabled={c.busy || !c.canOrder}>
+          <UIButton type="submit" className="button" disabled={c.busy || !c.canOrder}>
             {label('Review current total', 'مراجعة الحساب')}
           </UIButton>
         </fieldset>

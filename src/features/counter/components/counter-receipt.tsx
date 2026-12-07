@@ -39,7 +39,7 @@ export function CounterReceipt({
           margin: 4,
           errorCorrectionLevel: 'M',
         });
-        // The staff login is shared: do not invent a named operator from the sample.
+        // Fixed receipt operator requested by the cafe owner.
         const logo = new URL(
           `${location.pathname.startsWith('/bareeq-coffee') ? '/bareeq-coffee' : ''}/assets/bareeq-logo.png`,
           location.origin,
@@ -51,7 +51,7 @@ export function CounterReceipt({
               RECEIPT_WIDTH_MM,
               logo,
               qr,
-              'Cashier',
+              'Karim GAMAL',
             ),
           );
       } catch {

@@ -48,7 +48,7 @@ export function ProductPage({ product }: { product: Product }) {
               : tr(product.category)}
           </p>
           <h1>{name}</h1>
-          <p className="detail-price">{tr(price(product.price))}</p>
+          <p className="detail-price">{tr(price(product.price, language))}</p>
           {product.description && (
             <p className="product-description">
               {language === 'ar' && product.description_ar
@@ -90,7 +90,7 @@ export function ProductPage({ product }: { product: Product }) {
                     .map((v) => (
                       <option key={v.id} value={v.id}>
                         {catalogLabel(v, language)} ·{' '}
-                        {tr(price(v.price_minor / 100))}
+                        {tr(price(v.price_minor / 100, language))}
                       </option>
                     ))}
                 </select>
@@ -111,7 +111,7 @@ export function ProductPage({ product }: { product: Product }) {
                       )
                     }
                   />
-                  {catalogLabel(m, language)} +{tr(price(m.price_minor / 100))}
+                  {catalogLabel(m, language)} +{tr(price(m.price_minor / 100, language))}
                 </label>
               ))}
             <Quantity value={q} onChange={setQ} />

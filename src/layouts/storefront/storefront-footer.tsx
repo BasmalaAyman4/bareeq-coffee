@@ -28,13 +28,6 @@ export function StorefrontFooter({}: {}) {
           >
             {tr('Instagram ↗')}
           </a>
-          <a
-            href="https://bareeq-coffee.web.app/"
-            target="_blank"
-            rel="noreferrer"
-          >
-            {tr('Original menu ↗')}
-          </a>
         </nav>
       </div>
     </footer>

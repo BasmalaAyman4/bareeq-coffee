@@ -29,7 +29,7 @@ const tr = useCopy();
           <h3>{name}</h3>
         </Link>
         <div>
-          <span className="price">{tr(price(product.price))}</span>
+          <span className="price">{tr(price(product.price, language))}</span>
           <Button
             className="icon-button add-button"
             aria-label={`${t('addToOrder')} ${name}`}

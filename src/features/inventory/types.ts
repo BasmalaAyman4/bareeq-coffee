@@ -1,0 +1,124 @@
+export type Decimal = string | number;
+export type InventoryOrganization = {
+  organization_id: string;
+  name: string;
+  currency: string;
+  timezone: string;
+  procurement: boolean;
+  branches: { id: string; name: string }[];
+};
+export type InventoryScope = {
+  userId: string;
+  organization: InventoryOrganization;
+  branchId: string;
+};
+export type InventoryItem = {
+  id: string;
+  name: string;
+  name_ar: string;
+  sku: string;
+  category: string;
+  base_unit: string;
+  minimum_quantity: Decimal;
+  active: boolean;
+  version: number;
+  quantity: Decimal;
+  reserved_quantity: Decimal;
+  available_quantity: Decimal;
+  value_minor: Decimal;
+  unit_cost_minor: Decimal | null;
+  has_inventory_history?: boolean;
+};
+export type Vendor = {
+  id: string;
+  name: string;
+  contact: string;
+  phone: string;
+  email: string;
+  address: string;
+  notes: string;
+  payment_terms: string;
+  active: boolean;
+  version: number;
+  item_count: number;
+};
+export type VendorItem = {
+  item_id: string;
+  vendor_id: string;
+  name: string;
+  name_ar: string;
+  base_unit: string;
+  purchase_label: string;
+  unit_id: string;
+  pack_size: Decimal;
+  quoted_cost_minor: Decimal;
+  version: number;
+  base_factor: Decimal;
+};
+export type PurchaseLine = {
+  id: string;
+  item_id: string;
+  item_name: string;
+  purchase_label: string;
+  base_unit: string;
+  base_factor: Decimal;
+  ordered_quantity: Decimal;
+  received_quantity: Decimal;
+  unit_cost_minor: Decimal;
+  landed_total_minor: Decimal;
+};
+export type Purchase = {
+  id: string;
+  number: number;
+  vendor_id: string;
+  vendor_name: string;
+  status: string;
+  total_minor: Decimal;
+  reference: string;
+  created_at: string;
+  items: PurchaseLine[];
+};
+export type Movement = {
+  id: string;
+  name: string;
+  name_ar: string;
+  base_unit: string;
+  kind: string;
+  quantity_change: Decimal;
+  value_change_minor: Decimal;
+  reason: string;
+  created_at: string;
+  order_id?: string | null;
+  order_number?: number | null;
+  branch_name?: string;
+  balance_before?: Decimal | null;
+  balance_after?: Decimal | null;
+  reference_label?: string | null;
+  purchase_id?: string | null;
+  count_id?: string | null;
+  actor_name?: string | null;
+};
+export type ReceiptLine = {
+  id: string;
+  purchase_item_id: string;
+  item_name: string;
+  purchase_label: string;
+  quantity: Decimal;
+  returned_quantity: Decimal;
+  created_at: string;
+  value_minor: Decimal;
+};
+export type Page<T> = {
+  rows: T[];
+  total: number;
+  page: number;
+  page_size: number;
+  net_value_minor?: Decimal;
+};
+export type Overview = {
+  item_count: number;
+  low_count: number;
+  out_count: number;
+  value_minor: Decimal;
+  pending_purchases: number;
+};

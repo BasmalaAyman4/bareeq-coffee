@@ -1,8 +1,9 @@
 import { useCopy } from '@/i18n/i18n-provider';
+import { formatQuantity } from '@/lib/number-format';
 import { UIButton } from '@/components/ui/button';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { unitPrice } from '@/features/counter/model';
-import { money } from '@/lib/money';
+import { useMoney } from '@/i18n/use-money';
 import { Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
 
 import type { Controller } from '@/features/counter/hooks/use-counter-order';
@@ -18,6 +19,9 @@ export function CounterCart({
   total,
   setQuantity,
   createOrder,
+  canPay,
+  cartIssue,
+  retryPending,
 }: Pick<
   Controller,
   | 'lines'
@@ -29,10 +33,14 @@ export function CounterCart({
   | 'total'
   | 'setQuantity'
   | 'createOrder'
+  | 'canPay'
+  | 'cartIssue'
+  | 'retryPending'
 >) {
   const tr = useCopy();
+  const money = useMoney();
 
-  const { t, language } = useI18n();
+  const { t, language, isArabic } = useI18n();
   return (
     <aside className="flex min-h-[34rem] flex-col overflow-hidden rounded-3xl border border-bareeq-espresso/10 bg-bareeq-ivory shadow-sm xl:h-[calc(100vh-17rem)] xl:max-h-[calc(100vh-17rem)] xl:min-h-0 xl:self-start">
       <div className="flex items-center justify-between border-b border-bareeq-espresso/10 px-5 py-4">
@@ -41,7 +49,11 @@ export function CounterCart({
           <h2 className="!m-0 text-lg">{t('currentOrder')}</h2>
         </div>
         <StatusBadge tone="brand">
-          {lines.reduce((sum, line) => sum + line.quantity, 0)} {t('items')}
+          {formatQuantity(
+            lines.reduce((sum, line) => sum + line.quantity, 0),
+            language,
+          )}{' '}
+          {t('items')}
         </StatusBadge>
       </div>
       <div className="flex-1 space-y-1 overflow-y-auto p-3">
@@ -79,6 +91,7 @@ export function CounterCart({
                 className="rounded-lg p-1.5 text-bareeq-espresso/55 border-none hover:bg-bareeq-blush/40 hover:text-red-700"
                 aria-label={`${t('delete')} ${catalogLabel(line.product, language)}`}
                 onClick={() => setQuantity(line.key, 0)}
+                disabled={busy || retryPending}
               >
                 <Trash2 size={16} />
               </button>
@@ -86,15 +99,17 @@ export function CounterCart({
                 <button
                   className="grid size-7 place-items-center rounded-full border border-bareeq-burgundy/25 text-bareeq-burgundy"
                   onClick={() => setQuantity(line.key, line.quantity - 1)}
+                  disabled={busy || retryPending}
                 >
                   <Minus size={14} />
                 </button>
                 <strong className="w-5 text-center text-sm">
-                  {line.quantity}
+                  {formatQuantity(line.quantity, language)}
                 </strong>
                 <button
                   className="grid size-7 place-items-center rounded-full border border-bareeq-burgundy/25 bg-bareeq-burgundy text-bareeq-ivory"
                   onClick={() => setQuantity(line.key, line.quantity + 1)}
+                  disabled={busy || retryPending || line.quantity >= 99}
                 >
                   <Plus size={14} />
                 </button>
@@ -117,6 +132,7 @@ export function CounterCart({
             tone={payment === 'cash' ? 'primary' : 'secondary'}
             className="!rounded-xl"
             onClick={() => setPayment('cash')}
+            disabled={busy || retryPending}
           >
             {t('cash')}
           </UIButton>
@@ -124,6 +140,7 @@ export function CounterCart({
             tone={payment === 'card' ? 'primary' : 'secondary'}
             className="!rounded-xl"
             onClick={() => setPayment('card')}
+            disabled={busy || retryPending}
           >
             {t('visa')}
           </UIButton>
@@ -136,19 +153,33 @@ export function CounterCart({
         </div>
         <UIButton
           className="mt-4 w-full !rounded-xl"
-          disabled={!lines.length || !branchId}
+          disabled={!lines.length || !branchId || !canPay}
           loading={busy}
           onClick={createOrder}
         >
-          {tr('Pay')}
-          {tr(money(total))}
+          {retryPending ? (
+            isArabic ? (
+              'إعادة محاولة الطلب'
+            ) : (
+              'Retry order'
+            )
+          ) : (
+            <>
+              {tr('Pay')} {tr(money(total))}
+            </>
+          )}
         </UIButton>
+        {cartIssue && (
+          <p className="mt-3 text-sm font-medium text-[#B42318]" role="alert">
+            {cartIssue}
+          </p>
+        )}
         {message && (
           <p
             className="mb-0 mt-3 text-center text-xs font-medium text-bareeq-espresso/70"
             role="status"
           >
-            {message}
+            {tr(message)}
           </p>
         )}
       </div>

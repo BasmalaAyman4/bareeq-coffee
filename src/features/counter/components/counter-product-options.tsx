@@ -2,7 +2,7 @@ import { useCopy } from '@/i18n/i18n-provider';
 import { UIButton } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/modal';
 import { Select } from '@/components/ui/select';
-import { money } from '@/lib/money';
+import { useMoney } from '@/i18n/use-money';
 
 import type { Controller } from '@/features/counter/hooks/use-counter-order';
 import { useI18n } from '@/i18n/i18n-provider';
@@ -15,6 +15,9 @@ export function CounterProductOptions({
   modifierIds,
   setModifierIds,
   add,
+  optionIssue,
+  canAddOption,
+  variantAvailability,
 }: Pick<
   Controller,
   | 'selected'
@@ -24,10 +27,14 @@ export function CounterProductOptions({
   | 'modifierIds'
   | 'setModifierIds'
   | 'add'
+  | 'optionIssue'
+  | 'canAddOption'
+  | 'variantAvailability'
 >) {
   const tr = useCopy();
+  const money = useMoney();
 
-  const { t, language } = useI18n();
+  const { t, language, isArabic } = useI18n();
   return (
     <Dialog
       open={!!selected}
@@ -40,7 +47,9 @@ export function CounterProductOptions({
           </UIButton>
           <UIButton
             onClick={add}
-            disabled={!!selected?.variants.length && !variantId}
+            disabled={
+              (!!selected?.variants.length && !variantId) || !canAddOption
+            }
           >
             {t('addToOrder')}
           </UIButton>
@@ -64,6 +73,12 @@ export function CounterProductOptions({
                     <option key={variant.id} value={variant.id}>
                       {catalogLabel(variant, language)} ·{' '}
                       {tr(money(variant.price_minor))}
+                      {variantAvailability(selected, variant.id)?.available ===
+                      false
+                        ? isArabic
+                          ? ' — غير متوفر'
+                          : ' — unavailable'
+                        : ''}
                     </option>
                   ))}
               </Select>
@@ -110,6 +125,11 @@ export function CounterProductOptions({
             </p>
           )}
         </div>
+      )}
+      {optionIssue && (
+        <p className="mt-3 text-sm font-medium text-[#B42318]" role="alert">
+          {optionIssue}
+        </p>
       )}
     </Dialog>
   );

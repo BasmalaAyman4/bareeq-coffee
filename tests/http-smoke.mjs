@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
-const base = 'https://vdoxjbftaegdjvjpspql.supabase.co';
-const key = 'sb_publishable_gclaFmqO5H4XwackSK6SNw_FgdUq-zK';
+import { localTestTarget } from './helpers/local-target.mjs';
+const base = localTestTarget(process.env.TEST_SUPABASE_URL);
+const key = process.env.TEST_SUPABASE_KEY;
+if (!key)
+  throw new Error(
+    'TEST_SUPABASE_KEY is required for the isolated local stack.',
+  );
 const results = [];
 const ids = [];
 const check = (condition, name) => {
@@ -13,6 +18,8 @@ const check = (condition, name) => {
 const call = async (body, extra = {}) => {
   const r = await fetch(base + '/functions/v1/bareeq-api', {
     method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(30000),
     headers: { 'Content-Type': 'application/json', apikey: key, ...extra },
     body: JSON.stringify(body),
   });
@@ -119,6 +126,7 @@ try {
   const upload = async (bytes, mime) => {
     const r = await fetch(base + '/functions/v1/bareeq-api', {
       method: 'POST',
+      redirect: 'error',
       signal: AbortSignal.timeout(60000),
       headers: {
         apikey: key,
@@ -158,6 +166,7 @@ try {
   const privateRead = await call({ action: 'receipt', id: insta.data.id });
   check(privateRead.status === 401, 'private receipt requires Founder auth');
   const direct = await fetch(base + '/rest/v1/orders?select=id', {
+    redirect: 'error',
     headers: { apikey: key },
   });
   check(
@@ -166,6 +175,7 @@ try {
   );
   const rpc = await fetch(base + '/rest/v1/rpc/bareeq_quote', {
     method: 'POST',
+    redirect: 'error',
     headers: { apikey: key, 'Content-Type': 'application/json' },
     body: JSON.stringify({ p: order }),
   });
@@ -174,12 +184,13 @@ try {
     'direct privileged pricing RPC denied',
   );
 } finally {
+  fs.mkdirSync('work', { recursive: true });
   fs.writeFileSync(
     'work/e2e-fixtures.json',
     JSON.stringify({ ids, branch: order.branch_id }),
   );
   fs.writeFileSync(
-    'docs/http-test-results.json',
+    'work/http-test-results.json',
     JSON.stringify(results, null, 2),
   );
 }

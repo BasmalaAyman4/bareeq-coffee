@@ -3,13 +3,58 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 const exports = {};
+const orderDisplay = {};
 new Function(
   'exports',
+  ts.transpileModule(
+    fs.readFileSync('src/features/orders/order-display.ts', 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS } },
+  ).outputText,
+)(orderDisplay);
+
+test('dashboard outstanding payment count accepts object, array and missing payment relationships', () => {
+  const orders = [
+    { status: 'completed', payments: { status: 'collected' } },
+    { status: 'completed', payments: [{ status: 'verified' }] },
+    { status: 'ready', payments: { status: 'unpaid' } },
+    { status: 'new', payments: [] },
+    { status: 'new', payments: null },
+    { status: 'new' },
+    { status: 'cancelled', payments: { status: 'unpaid' } },
+    { status: 'payment_rejected', payments: [{ status: 'rejected' }] },
+  ];
+  assert.equal(orders.filter(orderDisplay.isOrderPaymentOutstanding).length, 4);
+  assert.equal(orderDisplay.paymentStatus(orders[0]), 'collected');
+  assert.equal(orderDisplay.paymentStatus(orders[1]), 'verified');
+  assert.equal(orderDisplay.paymentStatus(orders[4]), undefined);
+  assert.equal(orderDisplay.isPaymentCollected(orders[2]), false);
+});
+const display = {};
+new Function(
+  'exports',
+  ts.transpileModule(fs.readFileSync('src/lib/number-format.ts', 'utf8'), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText,
+)(display);
+new Function(
+  'exports',
+  'require',
   ts.transpileModule(
     fs.readFileSync('src/features/counter/receipt.ts', 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS } },
   ).outputText,
-)(exports);
+)(exports, (id) =>
+  id === '@/lib/number-format'
+    ? display
+    : id === '@/data/site.json'
+      ? { default: JSON.parse(fs.readFileSync('src/data/site.json', 'utf8')) }
+      : (() => {
+          throw new Error(id);
+        })(),
+);
 const order = {
   id: 'sample',
   number: 123,
@@ -44,7 +89,7 @@ test('unpaid order is not presented as collected and narrow paper is supported',
     'Cashier',
   );
   assert.ok(html.includes('width:58mm'));
-  assert.match(html, /Paid amount:<\/span><span>0 /);
+  assert.match(html, /Paid amount:<\/span><span>0\.00 /);
   assert.ok(!html.includes('58mm auto'));
 });
 test('QR destination is the public website without order credentials', () => {
@@ -65,7 +110,7 @@ test('collected payment or cashier order shows full paid amount without paid_at 
     'qr',
     'Cashier',
   );
-  assert.match(collected, /Paid amount:<\/span><span>350 /);
+  assert.match(collected, /Paid amount:<\/span><span>350\.00 /);
   const cashierFallback = exports.receiptHtml(
     { ...order, paid_at: undefined, source: 'cashier' },
     80,
@@ -73,7 +118,7 @@ test('collected payment or cashier order shows full paid amount without paid_at 
     'qr',
     'Cashier',
   );
-  assert.match(cashierFallback, /Paid amount:<\/span><span>350 /);
+  assert.match(cashierFallback, /Paid amount:<\/span><span>350\.00 /);
   const unpaid = exports.receiptHtml(
     {
       ...order,
@@ -86,5 +131,5 @@ test('collected payment or cashier order shows full paid amount without paid_at 
     'qr',
     'Cashier',
   );
-  assert.match(unpaid, /Paid amount:<\/span><span>0 /);
+  assert.match(unpaid, /Paid amount:<\/span><span>0\.00 /);
 });

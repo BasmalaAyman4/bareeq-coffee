@@ -1,19 +1,29 @@
 import { useStaffSession } from '@/features/auth/hooks/use-staff-session';
 import { useOrderAlerts } from '@/features/orders/hooks/use-order-alerts';
-import { useOrders } from '@/features/orders/hooks/use-orders';
+import {
+  useOrders,
+  refreshOrderInventory,
+} from '@/features/orders/hooks/use-orders';
 import { cashierCanSeeOrder } from '@/features/orders/order-display';
-import { money } from '@/lib/money';
+import { useMoney } from '@/i18n/use-money';
+import { useI18n } from '@/i18n/i18n-provider';
+import {
+  inventoryMessage,
+  type Shortage,
+} from '@/features/counter/inventory-availability';
 import { api } from '@/services/api';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 export function useDashboard(roleHint: boolean | null = null) {
+  const money = useMoney();
+  const { language, isArabic } = useI18n();
   const client = useQueryClient();
   const [email, setEmail] = useState(''),
     [password, setPassword] = useState(''),
     [showPassword, setShowPassword] = useState(false),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
-    [view, setView] = useState(roleHint === false ? 'counter' : 'orders'),
+    [view, setView] = useState(roleHint === false ? 'counter' : 'overview'),
     [search, setSearch] = useState(''),
     [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState<any>(null),
@@ -45,11 +55,13 @@ export function useDashboard(roleHint: boolean | null = null) {
     view,
   });
   useEffect(() => {
-    setFilter(founder ? 'pending' : 'all');
+    setFilter('all');
     setView(
-      new URLSearchParams(location.search).has('order') || founder
+      new URLSearchParams(location.search).has('order')
         ? 'orders'
-        : 'counter',
+        : founder
+          ? 'overview'
+          : 'counter',
     );
   }, [founder]);
   useEffect(() => {
@@ -64,42 +76,51 @@ export function useDashboard(roleHint: boolean | null = null) {
     try {
       await fn();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Request failed');
+      const shortages = (e as { shortages?: Shortage[] })?.shortages;
+      setError(
+        shortages?.length
+          ? inventoryMessage({ available: false, shortages }, language)
+          : e instanceof Error
+            ? e.message
+            : 'Request failed',
+      );
     } finally {
       setBusy(false);
       actionLock.current = false;
     }
   }
   async function transition(order: any, next: string) {
-    const reason = ['cancelled', 'payment_rejected'].includes(next)
-      ? window.prompt('Reason (required)')
-      : '';
-    if (
-      reason === null ||
-      (['cancelled', 'payment_rejected'].includes(next) && !reason?.trim())
-    )
-      return;
-    if (
-      next === 'new' &&
-      !window.confirm(
-        'Have you verified the actual incoming transfer for exactly ' +
-          money(order.total_minor) +
-          '? The screenshot alone is not proof.',
-      )
-    )
-      return;
-    if (
-      next === 'completed' &&
-      ['cash', 'card'].includes(order.payment_method) &&
-      !window.confirm(
-        `Confirm ${order.payment_method === 'cash' ? 'cash' : 'Visa / Fawry machine payment'} has been collected: ` +
-          money(order.total_minor),
-      )
-    )
-      return;
+    if (next === 'new' || next === 'payment_rejected') return;
+    const reason =
+      next === 'cancelled' ? window.prompt('Reason (required)') : '';
+    if (reason === null || (next === 'cancelled' && !reason?.trim())) return;
     await run(async () => {
       await api('transition', { id: order.id, next, reason: reason ?? '' });
-      await client.invalidateQueries({ queryKey: ['orders'] });
+      await refreshOrderInventory(client);
+    });
+  }
+  async function collectPayment(order: any) {
+    if (
+      !window.confirm(
+        (isArabic
+          ? 'أكد استلام المبلغ فعلياً: '
+          : 'Confirm the payment was actually received: ') +
+          money(order.total_minor, order.currency),
+      )
+    )
+      return;
+    const reference =
+      order.payment_method === 'instapay'
+        ? window.prompt(
+            isArabic
+              ? 'مرجع التحويل (اختياري)'
+              : 'Transfer reference (optional)',
+          )
+        : '';
+    if (reference === null) return;
+    await run(async () => {
+      await api('collect_payment', { id: order.id, reference });
+      await refreshOrderInventory(client);
     });
   }
   // RLS already prevents an unverified InstaPay order from being downloaded by
@@ -157,6 +178,7 @@ export function useDashboard(roleHint: boolean | null = null) {
     orders,
     run,
     transition,
+    collectPayment,
     permittedOrders,
     visible,
     sound,

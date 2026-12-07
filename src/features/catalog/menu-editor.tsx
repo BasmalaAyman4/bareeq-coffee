@@ -1,23 +1,32 @@
-import { useCopy } from '@/i18n/i18n-provider';
+import { useMemo, useState } from 'react';
+import { useCopy, useI18n } from '@/i18n/i18n-provider';
 import { UIButton } from '@/components/ui/button';
-import { TextInput } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
+import { Select } from '@/components/ui/select';
 import { StatusBadge } from '@/components/ui/status-badge';
-import { DataTable } from '@/components/ui/table';
+import { DataTable, TablePagination } from '@/components/ui/table';
+import { PageHeader } from '@/components/ui/page-header';
+import { StatCard } from '@/components/ui/stat-card';
+import { FilterBar, FilterPills } from '@/components/ui/filter-bar';
+import { ErrorBanner } from '@/components/ui/feedback';
+import { AppImage } from '@/components/ui/app-image';
 import { DeleteProductModal } from '@/features/catalog/components/delete-product-modal';
 import { ProductEditorModal } from '@/features/catalog/components/product-editor-modal';
-import { money } from '@/lib/money';
-import { type Product } from '@/types/catalog';
-import { Eye, Search, Trash2 } from 'lucide-react';
-
+import { useMoney } from '@/i18n/use-money';
+import type { Product } from '@/types/catalog';
 import { useMenuEditor } from '@/features/catalog/hooks/use-menu-editor';
-import { useI18n } from '@/i18n/i18n-provider';
 import { catalogLabel } from '@/i18n/catalog-label';
+
 export function MenuEditor() {
   const tr = useCopy();
+  const money = useMoney();
+  const { language, isArabic } = useI18n();
+  const label = (ar: string, en: string) => (isArabic ? ar : en);
 
-  const { language } = useI18n();
   const controller = useMenuEditor();
   const {
+    menu,
+    edit,
     setDeleting,
     setEdit,
     error,
@@ -25,40 +34,77 @@ export function MenuEditor() {
     setImageFile,
     search,
     setSearch,
+    page,
     setPage,
     pageSize,
-    filteredProducts,
-    totalPages,
-    currentPage,
-    pageProducts,
+    products,
     blankProduct,
     editProduct,
   } = controller;
+
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  const stats = useMemo(() => {
+    const total = products.length;
+    const available = products.filter((p) => p.active && p.available).length;
+    const soldOut = products.filter((p) => p.active && !p.available).length;
+    const hidden = products.filter((p) => !p.active).length;
+    return { total, available, soldOut, hidden };
+  }, [products]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return products.filter((p) => {
+      if (categoryFilter !== 'all' && p.category_id !== categoryFilter)
+        return false;
+      if (statusFilter === 'available' && !(p.active && p.available))
+        return false;
+      if (statusFilter === 'soldout' && !(p.active && !p.available))
+        return false;
+      if (statusFilter === 'hidden' && p.active) return false;
+      if (
+        q &&
+        ![p.name, p.name_ar, p.category, p.slug]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(q))
+      )
+        return false;
+      return true;
+    });
+  }, [products, categoryFilter, statusFilter, search]);
+
+  const currentPage = Math.min(
+    page,
+    Math.max(1, Math.ceil(filtered.length / pageSize)),
+  );
+  const paged = filtered.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize,
+  );
+
+  if (edit) {
+    return (
+      <>
+        <ProductEditorModal {...controller} />
+        <DeleteProductModal {...controller} />
+      </>
+    );
+  }
+
   return (
-    <section>
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-bareeq-espresso/10 bg-bareeq-ivory p-5 shadow-sm">
-        <div>
-          <p className="eyebrow !mb-1">{tr('Website menu')}</p>
-          <h2 className="!m-0 text-2xl">{tr('Products')}</h2>
-          <p className="mt-2 text-sm text-bareeq-espresso/60">
-            {tr('Changes here update the Bareeq website menu after saving.')}
-          </p>
-        </div>
-        <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
-          <div className="relative min-w-56">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/4 -translate-y-1/2 text-bareeq-espresso/45"
-              size={17}
-            />
-            <TextInput
-              aria-label={tr('Search menu products')}
-              className="!h-10 !pl-10"
-              placeholder={tr('Search products')}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </div>
+    <section className="grid gap-4">
+      <PageHeader
+        icon="menu"
+        title={label('القائمة والمنتجات', 'Menu Management')}
+        subtitle={label(
+          'التغييرات هنا تُحدّث قائمة موقع بريق والكاشير فور الحفظ',
+          'Changes here update the Bareeq website menu and cashier catalog after saving',
+        )}
+        actions={
           <UIButton
+            tone="primary"
+            leadingIcon="plus"
             onClick={() => {
               setError('');
               setImageFile(null);
@@ -67,41 +113,200 @@ export function MenuEditor() {
           >
             {tr('Add product')}
           </UIButton>
-        </div>
-      </div>
-      {error && (
-        <p
-          className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-800"
-          role="alert"
+        }
+      />
+
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard
+          icon="coffee"
+          label={label('إجمالي المنتجات', 'Total Products')}
+          value={stats.total}
+          onClick={() => setStatusFilter('all')}
+          active={statusFilter === 'all'}
+        />
+        <StatCard
+          tone="success"
+          icon="checkCircle"
+          label={label('متاح للطلب', 'Available')}
+          value={stats.available}
+          onClick={() => setStatusFilter('available')}
+          active={statusFilter === 'available'}
+        />
+        <StatCard
+          tone="warning"
+          icon="alertTriangle"
+          label={label('نفد مؤقتًا', 'Sold Out')}
+          value={stats.soldOut}
+          onClick={() => setStatusFilter('soldout')}
+          active={statusFilter === 'soldout'}
+        />
+        <StatCard
+          icon="xCircle"
+          label={label('مخفي من الموقع', 'Hidden')}
+          value={stats.hidden}
+          onClick={() => setStatusFilter('hidden')}
+          active={statusFilter === 'hidden'}
+        />
+      </section>
+
+      <FilterBar
+        pills={
+          <FilterPills
+            value={statusFilter}
+            onChange={(v) => {
+              setStatusFilter(v);
+              setPage(1);
+            }}
+            options={[
+              { id: 'all', label: label('الكل', 'All'), count: stats.total },
+              {
+                id: 'available',
+                label: tr('Available'),
+                count: stats.available,
+              },
+              {
+                id: 'soldout',
+                label: tr('Sold out'),
+                count: stats.soldOut,
+              },
+              { id: 'hidden', label: tr('Hidden'), count: stats.hidden },
+            ]}
+          />
+        }
+      >
+        <SearchInput
+          aria-label={tr('Search menu products')}
+          placeholder={tr('Search products')}
+          value={search}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            setPage(1);
+          }}
+          onClear={() => {
+            setSearch('');
+            setPage(1);
+          }}
+        />
+        <Select
+          wrapperClassName="lg:w-56"
+          value={categoryFilter}
+          onChange={(e) => {
+            setCategoryFilter(e.target.value);
+            setPage(1);
+          }}
         >
-          {tr(error)}
-        </p>
-      )}
+          <option value="all">{label('جميع الفئات', 'All categories')}</option>
+          {menu.data?.categories.map((cat) => (
+            <option key={cat.id} value={cat.id}>
+              {isArabic && cat.name_ar ? cat.name_ar : cat.name}
+            </option>
+          ))}
+        </Select>
+      </FilterBar>
+
+      {error && <ErrorBanner message={tr(error)} />}
+
       <DataTable
+        title={label('المنتجات', 'Products')}
+        count={filtered.length}
+        rows={paged}
+        empty={
+          search
+            ? tr('No products match this search.')
+            : tr('No products yet. Add your first menu product.')
+        }
+        footer={
+          filtered.length > 0 ? (
+            <TablePagination
+              page={currentPage}
+              total={filtered.length}
+              pageSize={pageSize}
+              onPage={setPage}
+            />
+          ) : undefined
+        }
+        mobileCard={(product: Product) => (
+          <div className="grid gap-3">
+            <div className="flex items-center gap-3">
+              <AppImage
+                src={product.image}
+                alt={catalogLabel(product, language)}
+                size="sm"
+              />
+              <div className="min-w-0 flex-1">
+                <strong className="block truncate text-sm text-[#211613]">
+                  {catalogLabel(product, language)}
+                </strong>
+                <span className="text-xs text-[#7A6E68]">
+                  {language === 'ar' && product.category_ar
+                    ? product.category_ar
+                    : product.category}{' '}
+                  ·{' '}
+                  {product.price_minor === null
+                    ? '—'
+                    : tr(money(product.price_minor))}
+                </span>
+              </div>
+              <StatusBadge
+                dot
+                tone={
+                  product.active && product.available
+                    ? 'success'
+                    : product.active
+                      ? 'warning'
+                      : 'neutral'
+                }
+              >
+                {product.active
+                  ? product.available
+                    ? tr('Available')
+                    : tr('Sold out')
+                  : tr('Hidden')}
+              </StatusBadge>
+            </div>
+            <div className="flex gap-2">
+              <UIButton
+                size="sm"
+                tone="secondary"
+                leadingIcon="edit"
+                className="flex-1"
+                onClick={() => {
+                  setError('');
+                  editProduct(product);
+                }}
+              >
+                {tr('View / edit')}
+              </UIButton>
+              <UIButton
+                size="icon"
+                tone="secondary"
+                leadingIcon="trash"
+                className="text-[#B42318] hover:bg-[#FDECEC]"
+                aria-label={`Delete ${product.name}`}
+                onClick={() => {
+                  setError('');
+                  setDeleting(product);
+                }}
+              />
+            </div>
+          </div>
+        )}
         columns={[
           {
             key: 'product',
             header: tr('Product'),
             cell: (product: Product) => (
               <div className="flex min-w-48 items-center gap-3">
-                <div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-xl bg-bareeq-cream/60">
-                  {product.image ? (
-                    <img
-                      className="size-full object-cover"
-                      src={product.image}
-                      alt=""
-                    />
-                  ) : (
-                    '☕'
-                  )}
-                </div>
-                <div>
-                  <strong className="block">
+                <AppImage
+                  src={product.image}
+                  alt={catalogLabel(product, language)}
+                  size="sm"
+                />
+                <div className="min-w-0">
+                  <strong className="block truncate">
                     {catalogLabel(product, language)}
                   </strong>
-                  <span className="text-xs text-bareeq-espresso/55">
-                    {product.slug}
-                  </span>
+                  <span className="text-xs text-[#8A7D77]">{product.slug}</span>
                 </div>
               </div>
             ),
@@ -109,25 +314,38 @@ export function MenuEditor() {
           {
             key: 'category',
             header: tr('Category'),
-            cell: (product: Product) =>
-              language === 'ar' && product.category_ar
-                ? product.category_ar
-                : product.category,
+            cell: (product: Product) => (
+              <StatusBadge tone="neutral">
+                {language === 'ar' && product.category_ar
+                  ? product.category_ar
+                  : product.category}
+              </StatusBadge>
+            ),
           },
           {
             key: 'price',
             header: tr('Price'),
             align: 'end',
-            cell: (product: Product) =>
-              product.price_minor === null ? '—' : money(product.price_minor),
+            cell: (product: Product) => (
+              <strong>
+                {product.price_minor === null
+                  ? '—'
+                  : tr(money(product.price_minor))}
+              </strong>
+            ),
           },
           {
             key: 'availability',
             header: tr('Availability'),
             cell: (product: Product) => (
               <StatusBadge
+                dot
                 tone={
-                  product.active && product.available ? 'success' : 'warning'
+                  product.active && product.available
+                    ? 'success'
+                    : product.active
+                      ? 'warning'
+                      : 'neutral'
                 }
               >
                 {product.active
@@ -143,72 +361,37 @@ export function MenuEditor() {
             header: tr('Action'),
             align: 'end',
             cell: (product: Product) => (
-              <div className="flex justify-end gap-2">
+              <div className="inline-flex justify-end gap-2">
                 <UIButton
                   tone="secondary"
-                  className="!min-h-9 !rounded-lg !px-3 !py-1.5"
+                  size="xs"
+                  leadingIcon="edit"
                   onClick={() => {
                     setError('');
                     editProduct(product);
                   }}
                 >
-                  <Eye size={15} /> {tr('View / edit')}
+                  {tr('View / edit')}
                 </UIButton>
                 <UIButton
                   tone="secondary"
-                  className="!min-h-9 !rounded-lg !px-2.5 !py-1.5 !text-red-700 hover:!bg-red-50"
+                  size="icon"
+                  leadingIcon="trash"
+                  className="size-8 rounded-lg text-[#B42318] hover:bg-[#FDECEC]"
                   aria-label={`Delete ${product.name}`}
                   title={tr('Delete product')}
                   onClick={() => {
                     setError('');
                     setDeleting(product);
                   }}
-                >
-                  <Trash2 size={16} />
-                </UIButton>
+                />
               </div>
             ),
           },
         ]}
-        rows={pageProducts}
-        empty={
-          search
-            ? tr('No products match this search.')
-            : tr('No products yet. Add your first menu product.')
-        }
       />
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-bareeq-espresso/65">
-        <span>
-          {filteredProducts.length
-            ? `Showing ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, filteredProducts.length)} of ${filteredProducts.length} products`
-            : tr('No products to show')}
-        </span>
-        <div className="flex items-center gap-2">
-          <UIButton
-            tone="secondary"
-            className="!min-h-9 !rounded-lg !px-3 !py-1.5"
-            disabled={currentPage === 1}
-            onClick={() => setPage((value) => Math.max(1, value - 1))}
-          >
-            {tr('Previous')}
-          </UIButton>
-          <span className="min-w-20 text-center text-xs font-bold text-bareeq-espresso">
-            {tr('Page')}
-            {currentPage} {tr('of')}
-            {totalPages}
-          </span>
-          <UIButton
-            tone="secondary"
-            className="!min-h-9 !rounded-lg !px-3 !py-1.5"
-            disabled={currentPage === totalPages}
-            onClick={() => setPage((value) => Math.min(totalPages, value + 1))}
-          >
-            {tr('Next')}
-          </UIButton>
-        </div>
-      </div>
+
       <DeleteProductModal {...controller} />
-      <ProductEditorModal {...controller} />
     </section>
   );
 }

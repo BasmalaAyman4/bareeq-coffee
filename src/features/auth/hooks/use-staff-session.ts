@@ -2,37 +2,47 @@ import { supabase } from '@/lib/supabase';
 import { api } from '@/services/api';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import {
+  createStaffAccountListener,
+  isStaffAccessDenied,
+  isStaffPrivateQuery,
+} from './staff-session-policy';
 export function useStaffSession(
   expectedFounder: boolean | null,
   setSelected: Dispatch<SetStateAction<any>>,
   setReceipt: Dispatch<SetStateAction<string>>,
 ) {
   const client = useQueryClient();
-  const [session, setSession] = useState(false);
-  const [checkingSession, setCheckingSession] = useState(true);
+  const [userId, setUserId] = useState<string | null | undefined>(undefined);
+  const session = !!userId;
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(!!data.session);
-      setCheckingSession(false);
-    });
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => {
-      setSession(!!s);
-      client.removeQueries({ queryKey: ['staff'] });
-      client.removeQueries({ queryKey: ['orders'] });
+    const accountChanged = createStaffAccountListener((nextUserId) => {
+      client.removeQueries({
+        predicate: (query) => isStaffPrivateQuery(query.queryKey),
+      });
       setSelected(null);
       setReceipt('');
+      setUserId(nextUserId);
+    });
+    // INITIAL_SESSION initializes the dashboard. Same-user SIGNED_IN and
+    // TOKEN_REFRESHED events must not tear down forms or the order queue.
+    const { data } = supabase.auth.onAuthStateChange((_event, s) => {
+      accountChanged(s?.user.id ?? null);
     });
     return () => data.subscription.unsubscribe();
-  }, []);
+  }, [client, setSelected, setReceipt]);
   const identity = useQuery({
-    queryKey: ['staff', session],
+    queryKey: ['staff', userId],
     enabled: session,
     queryFn: () => api('me'),
     retry: false,
+    staleTime: 30000,
     refetchInterval: 30000,
   });
   const allowed = Boolean(
     identity.data &&
+    identity.data.user === userId &&
+    !isStaffAccessDenied(identity.error) &&
     !identity.data.changeRequired &&
     (expectedFounder === null ||
       identity.data.role === (expectedFounder ? 'founder' : 'cashier')),
@@ -42,6 +52,6 @@ export function useStaffSession(
     session,
     identity,
     allowed,
-    loading: checkingSession || (session && identity.isPending),
+    loading: userId === undefined || (session && identity.isPending),
   };
 }

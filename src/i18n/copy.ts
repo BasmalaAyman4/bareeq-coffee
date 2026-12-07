@@ -1,5 +1,11 @@
 // Interface copy is translated at render time, never by rewriting the DOM.
 export const arabicCopy: Record<string, string> = {
+  'An ordered product has no configured recipe. Ask the founder to configure its stock tracking.': 'أحد المنتجات المطلوبة ليس له وصفة محفوظة. يرجى ضبط تتبع المخزون من حساب المؤسس.',
+  'An ordered modifier has no configured recipe.': 'أحد الإضافات المطلوبة ليس له وصفة محفوظة.',
+  'Insufficient ingredient stock. No order or stock changes were saved.': 'المخزون المتاح من الخامات غير كافٍ. لم تُحفظ أي تغييرات على الطلب أو المخزون.',
+  'A recipe ingredient is inactive or unavailable.': 'أحد مكونات الوصفة غير نشط أو غير متاح.',
+  'An ordered product has an incomplete recipe.': 'وصفة أحد المنتجات المطلوبة غير مكتملة.',
+  'An ingredient replacement in the recipe is invalid.': 'استبدال أحد مكونات الوصفة غير صالح.',
   'item':'منتج','items':'منتجات','Review your order':'مراجعة الطلب','A shine in every sip':'بريق في كل رشفة','Find Bareeq':'فروع بريق','Confirm with café':'تأكد من الكافيه',
   Availability: 'التوفر',
   Action: 'الإجراء',

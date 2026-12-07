@@ -8,28 +8,46 @@ export const statusTone = (status: string, order?: any) => {
   return 'neutral';
 };
 export const statusLabel = (status: string, order?: any) => {
-  if (order?.source === 'cashier') return 'Paid at counter';
-  if (order?.source === 'web') {
-    if (status === 'completed') return 'Paid on website';
-    if (order.payment_method === 'instapay' && paymentStatus(order) === 'verified') {
-      return 'Paid on website';
-    }
-    return 'Paid on website';
-  }
+  if (
+    order?.source === 'cashier' &&
+    status === 'completed' &&
+    paymentStatus(order) === 'collected'
+  )
+    return 'Paid at counter';
   return status.replaceAll('_', ' ');
 };
-export const paymentStatus = (order: any) =>
-  Array.isArray(order.payments)
-    ? order.payments[0]?.status
-    : order.payments?.status;
+type OrderPayment = {
+  status?: string | null;
+  amount_minor?: number | string | null;
+};
+type OrderWithPayment = { payments?: OrderPayment | OrderPayment[] | null };
+// The database has one payment per order. PostgREST may represent the
+// relationship as an object or an array depending on its schema metadata.
+export const paymentRecord = (order: OrderWithPayment) =>
+  Array.isArray(order.payments) ? order.payments[0] : order.payments;
+export const paymentStatus = (order: OrderWithPayment) =>
+  paymentRecord(order)?.status;
+export const isPaymentCollected = (order: OrderWithPayment) => {
+  const status = paymentStatus(order);
+  return status === 'collected' || status === 'verified';
+};
+export const isOrderPaymentOutstanding = (
+  order: OrderWithPayment & { status: string },
+) =>
+  !['cancelled', 'payment_rejected'].includes(order.status) &&
+  !isPaymentCollected(order);
 export const cashierCanSeeOrder = (order: any) =>
   order.source === 'cashier' ||
   (order.source === 'web' &&
-    (order.payment_method === 'cash' || paymentStatus(order) === 'verified'));
+    (order.payment_collection_mode === 'on_delivery' ||
+      order.payment_method === 'cash' ||
+      paymentStatus(order) === 'verified'));
 export const cashierActionableOrder = (order: any) =>
   order.source === 'web' &&
   order.status === 'new' &&
-  (order.payment_method === 'cash' || paymentStatus(order) === 'verified');
+  (order.payment_collection_mode === 'on_delivery' ||
+    order.payment_method === 'cash' ||
+    paymentStatus(order) === 'verified');
 export const orderTypeLabel = (order: any) =>
   order.source === 'web'
     ? order.fulfillment === 'delivery'

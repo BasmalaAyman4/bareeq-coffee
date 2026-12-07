@@ -1,8 +1,10 @@
-import { useCopy } from '@/i18n/i18n-provider';
+import { useCopy, useI18n } from '@/i18n/i18n-provider';
 import { UIButton } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { TextInput } from '@/components/ui/input';
 import { TextArea } from '@/components/ui/textarea';
+import { SectionCard } from '@/components/ui/section-card';
+import { NoticeBanner } from '@/components/ui/feedback';
 import { useMenu } from '@/features/catalog/hooks/use-menu';
 import { api } from '@/services/api';
 import { useQueryClient } from '@tanstack/react-query';
@@ -10,57 +12,93 @@ import { useState } from 'react';
 
 export function Settings() {
   const tr = useCopy();
+  const { isArabic } = useI18n();
+  const label = (ar: string, en: string) => (isArabic ? ar : en);
 
   const menu = useMenu(),
     client = useQueryClient();
   const [message, setMessage] = useState('');
+  const [savingId, setSavingId] = useState('');
+
   return (
-    <>
+    <div className="grid gap-4">
       {menu.data?.branches.map((b) => (
-        <form
-          className="menu-editor"
+        <SectionCard
           key={b.id}
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const data = new FormData(e.currentTarget);
-            try {
-              await api('menu_save', {
-                entity: 'branches',
-                record: {
-                  id: b.id,
-                  instapay_details: data.get('details'),
-                  receipt_retention_days: Number(data.get('days')),
-                },
-              });
-              await client.invalidateQueries({ queryKey: ['menu'] });
-              setMessage('Settings saved.');
-            } catch (e) {
-              setMessage(String(e));
-            }
-          }}
+          title={tr(b.name)}
+          subtitle={label(
+            'إعدادات الدفع عبر إنستاباي والاحتفاظ بالإيصالات',
+            'InstaPay transfer instructions and receipt retention policy',
+          )}
+          icon="store"
         >
-          <h2>{tr(b.name)}</h2>
-          <Field label={tr('InstaPay transfer details')}>
-            <TextArea
-              name="details"
-              maxLength={500}
-              defaultValue={b.instapay_details ?? ''}
-            />
-          </Field>
-          <p>{tr('Leave blank to keep InstaPay checkout disabled.')}</p>
-          <Field label={tr('Receipt retention (days)')}>
-            <TextInput
-              name="days"
-              type="number"
-              min="3"
-              max="30"
-              defaultValue={b.receipt_retention_days}
-            />
-          </Field>
-          <UIButton className="button">{tr('Save settings')}</UIButton>
-        </form>
+          <form
+            className="grid gap-4"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingId(b.id);
+              const data = new FormData(e.currentTarget);
+              try {
+                await api('menu_save', {
+                  entity: 'branches',
+                  record: {
+                    id: b.id,
+                    instapay_details: null,
+                    receipt_retention_days: Number(data.get('days')),
+                  },
+                });
+                await client.invalidateQueries({ queryKey: ['menu'] });
+                setMessage('Settings saved.');
+              } catch (e) {
+                setMessage(String(e));
+              } finally {
+                setSavingId('');
+              }
+            }}
+          >
+            <Field
+              label={tr('InstaPay transfer details')}
+              hint={label(
+                'الدفع عبر الموقع متوقف مؤقتًا. تم حفظ الإعدادات الحالية بأمان لحين إعادة التفعيل.',
+                'Online payments are paused. Existing instructions are preserved securely for reactivation.',
+              )}
+            >
+              <TextArea
+                name="details"
+                disabled
+                maxLength={500}
+                defaultValue={b.instapay_details ?? ''}
+              />
+            </Field>
+            <Field label={tr('Receipt retention (days)')}>
+              <TextInput
+                name="days"
+                type="number"
+                numeric={{ kind: 'integer' }}
+                min="3"
+                max="30"
+                className="max-w-40"
+                defaultValue={b.receipt_retention_days}
+              />
+            </Field>
+            <div>
+              <UIButton
+                type="submit"
+                tone="primary"
+                leadingIcon="check"
+                loading={savingId === b.id}
+              >
+                {tr('Save settings')}
+              </UIButton>
+            </div>
+          </form>
+        </SectionCard>
       ))}
-      <p role="status">{tr(message)}</p>
-    </>
+      {message && (
+        <NoticeBanner tone="success" icon="checkCircle">
+          {tr(message)}
+        </NoticeBanner>
+      )}
+    </div>
   );
 }

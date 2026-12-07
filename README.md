@@ -1,6 +1,6 @@
 # Bareeq
 
-Bareeq's café website, secure ordering flow, and operational dashboards. It uses React and TypeScript for a Firebase-hosted frontend, with Supabase as the database and server-side order service.
+Bareeq's café website, secure ordering flow, and operational dashboards. It uses React and TypeScript for a GitHub Pages frontend, with Supabase as the database and server-side order service.
 
 The opening animation plays automatically whenever the homepage is opened. Visitors who use reduced-motion settings will go straight to the site.
 
@@ -97,7 +97,9 @@ Unused starter UI components, database examples, old framework configurations, o
 
 ## Supabase orders and dashboards
 
-Bareeq now keeps Firebase Hosting for the static frontend and uses Supabase for the menu, current prices, orders, staff sessions, private receipts, reporting, audit history, realtime updates and server-side validation. The public design, assets and animations remain in place.
+**Current rollout:** new public checkout remains paused at the database, API, and frontend boundaries while stock reservation, delivery-zone pricing, and the new payment-on-delivery checkout are validated together. Staff counter sales remain enabled. Historical transfer configuration is retained privately; the retired screenshot/prepayment workflow is not restored. Cash and InstaPay delivery orders will be collected by authorized staff at handover, independently of preparation and order status.
+
+Bareeq uses GitHub Pages for the static frontend and uses Supabase for the menu, current prices, orders, staff sessions, private receipts, reporting, audit history, realtime updates and server-side validation. The public design, assets and animations remain in place.
 
 The database schema and deployment history are in `supabase/migrations`; `supabase/seed.sql` imports the original menu and creates the Helwan branch. The backend verifies all prices, availability, selected sizes/extras, payment transitions and staff roles. The browser bag is only UI state.
 
@@ -105,14 +107,7 @@ The database schema and deployment history are in `supabase/migrations`; `supaba
 
 Use the single staff-code login at `/dashboard`:
 
-| Workspace | Code | Temporary password |
-| --------- | ---- | ------------------ |
-| Founder   | `10` | `123456`           |
-| Cashier   | `00` | `123456`           |
-
-Only Founder has access to password management. Founder can change their own password or reset the Cashier password from **Password & access**; the Cashier workspace never exposes that control.
-
-Both accounts must choose a new password at their first login. The Founder can change their own password or reset the Cashier password from **Password**. A reset signs the Cashier out and requires a new password at next sign-in. Staff emails are never shown in the interface.
+Existing staff codes and credentials are preserved. In **Employees & Permissions**, the Founder can create additional cashier accounts with a unique numeric code, a temporary password, and authorized branches. New cashiers must set their own password before accessing the dashboard. The Founder can reset individual cashier passwords or deactivate employee access; deactivation and resets revoke existing sessions. The current commerce bridge supports cashier provisioning only; additional role capabilities and general multi-tenant commerce require a separate verified rollout.
 
 ### Deploy Supabase
 
@@ -120,8 +115,8 @@ The project reference is `vdoxjbftaegdjvjpspql`. Apply the migrations, then depl
 
 Set these Edge Function secrets for production:
 
-- `ALLOWED_ORIGINS=https://bareeq-coffee.web.app,https://bareeq-coffee.firebaseapp.com`
-- `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT=https://bareeq-coffee.web.app`
+- `ALLOWED_ORIGINS=https://basmalaayman4.github.io`
+- `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT=https://basmalaayman4.github.io/bareeq-coffee/`
 
 Founder **Settings** controls the InstaPay transfer details and receipt retention (3–30 days). InstaPay stays disabled until real transfer details are entered. The scheduled worker deletes expired receipt files while retaining order/payment/audit metadata. It also leaves a vendor-neutral integration outbox for a later POS or card-payment adapter.
 
@@ -134,7 +129,7 @@ $env:DEPLOY_TARGET='github-pages'
 npm run build
 ```
 
-Supabase migrations, functions, Storage, Auth, and scheduled jobs deploy separately. The Firebase configuration is legacy and is not the current publishing path.
+Supabase migrations, functions, Storage, Auth, and scheduled jobs deploy separately. Unused Firebase configuration was removed; GitHub Pages is the supported publishing path.
 
 ### Notifications and reports
 
@@ -156,3 +151,11 @@ npm run build
 `npm test` validates hostile client payloads. `tests/database.sql` is a rollback-only database suite covering authoritative pricing, price/availability races, role/RLS enforcement, verification concurrency, lifecycle controls, reports and receipt-history preservation. `npm run test:live` runs deployed API checks for quote, duplicate prevention, unauthorized access, receipt flow, and direct API denial. It creates disposable test orders, whose IDs are written to ignored `work/e2e-fixtures.json` for cleanup.
 
 Before launch, verify on GitHub Pages: Founder/Cashier first password change, Cash checkout to Cashier, InstaPay receipt → Founder confirm/reject → Cashier, direct-route refresh, staff audio, iPhone installed-app push, and queue recovery after reconnecting.
+
+## Phase 2 rollout
+
+See [the architecture assessment and migration plan](docs/phase-2/implementation-plan.md) and [release gates](docs/phase-2/release-status.md). New tenant foundation is local and tested; legacy commerce is not yet multi-tenant. Do not run `supabase db push` against production until its migration history is reconciled.
+
+### Future custom domain
+
+No domain is configured until the owner supplies it. Verify ownership and DNS in GitHub Pages, enforce HTTPS, and use a root-path build (`DEPLOY_TARGET` unset) for a root custom domain. Then update the public site URL, receipt QR destination, Supabase allowed origins/Auth redirect URLs, and Web Push contact URL. Existing PWA installations/subscriptions belong to their previous origin and need reinstallation/permission on the new domain. Test assets, deep staff links, service-worker scope and checkout before switching traffic. Database hosting remains on Supabase.

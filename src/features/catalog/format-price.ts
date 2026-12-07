@@ -1,8 +1,6 @@
 import site from '@/data/site.json';
-export function price(value: number | null) {
+import { formatCurrency } from '@/lib/number-format';
+export function price(value: number | null, locale?: string) {
   if (value === null) return 'Confirm with café';
-  return (
-    new Intl.NumberFormat('en', { maximumFractionDigits: 2 }).format(value) +
-    (site.currency ? ' ' + site.currency : '')
-  );
+  return formatCurrency(value, site.currency, locale);
 }

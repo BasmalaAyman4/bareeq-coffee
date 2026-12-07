@@ -12,4 +12,4 @@ The authenticated, fixed-purpose import function was disabled after verification
 
 Founder menu deletion archives products (`deleted_at`, `active=false`, `available=false`). Menu queries exclude archived products; order-item references and historical snapshots remain intact. The service-only delete function validates the Founder role and active session. Verification used a disposable product inside a transaction that was rolled back: Founder deletion and repeat deletion passed; anonymous deletion was denied. Direct function execution is denied to both anonymous and authenticated client database roles.
 
-The Supabase changes are deployed. The rebuilt frontend still requires Firebase Hosting publication to update the hosted UI.
+The Supabase changes are deployed. The rebuilt frontend still requires GitHub Pages publication to update the hosted UI.

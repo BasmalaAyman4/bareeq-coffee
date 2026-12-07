@@ -10,10 +10,12 @@
     "build": "node scripts/build.mjs",
     "start": "node scripts/serve.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/validation.test.mjs tests/checkout.test.mjs tests/notifications.test.mjs tests/receipt.test.mjs",
+    "test": "node --test tests/validation.test.mjs tests/checkout.test.mjs tests/notifications.test.mjs tests/receipt.test.mjs tests/tenant-foundation.test.mjs tests/collections-report.test.mjs tests/local-target.test.mjs tests/inventory.test.mjs tests/inventory-format.test.mjs tests/management.test.mjs tests/staff-session.test.mjs tests/order-consumption.test.mjs tests/build-output.test.mjs",
     "test:live": "node tests/http-smoke.mjs",
     "format": "prettier --write src scripts supabase tests README.md package.json tsconfig.json",
-    "format:check": "prettier --check src scripts supabase tests README.md package.json tsconfig.json"
+    "format:check": "prettier --check src scripts supabase tests README.md package.json tsconfig.json",
+    "test:database": "node --test tests/tenant-foundation.test.mjs tests/collections-report.test.mjs tests/inventory.test.mjs tests/management.test.mjs tests/order-consumption.test.mjs",
+    "preview:inventory": "node scripts/inventory-preview.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
@@ -33,6 +35,7 @@
     "zustand": "5.0.15"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/extensions": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",

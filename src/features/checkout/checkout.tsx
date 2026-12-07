@@ -1,4 +1,4 @@
-import { useCopy } from '@/i18n/i18n-provider';
+import { useCopy, useI18n } from '@/i18n/i18n-provider';
 import { CartItems } from '@/features/checkout/components/cart-items';
 import { CheckoutForm } from '@/features/checkout/components/checkout-form';
 import { OrderConfirmation } from '@/features/checkout/components/order-confirmation';
@@ -15,6 +15,7 @@ export function CartPage({
   staff?: boolean;
 }) {
   const tr = useCopy();
+  const { isArabic } = useI18n();
 
   const controller = useCheckout({ checkout, staff });
   const { cart, order, pending, error, busy } = controller;
@@ -38,7 +39,7 @@ export function CartPage({
       </div>
       {error && !order && (
         <p className="backend-notice" role="alert">
-          {error.replaceAll('_', ' ')}
+          {tr(error.replaceAll('_', ' '))}
         </p>
       )}
       {pending && !order && !busy ? (
@@ -58,7 +59,14 @@ export function CartPage({
         <div className="cart-layout">
           <div>
             <CartItems {...controller} />
-            {(checkout || staff) && <CheckoutForm {...controller} />}
+            {staff && <CheckoutForm {...controller} />}
+            {checkout && !staff && (
+              <p className="backend-notice" role="status">
+                {isArabic
+                  ? 'الطلبات عبر الموقع متوقفة مؤقتًا. يمكنك زيارة الفرع، ولن تُقبل أي مدفوعات جديدة عبر الموقع.'
+                  : 'Online ordering is temporarily paused. Please visit our branch. No new online payments will be accepted.'}
+              </p>
+            )}
           </div>
           <OrderSummary {...controller} />
         </div>

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createRequire, builtinModules } from 'node:module';
 import esbuild from 'esbuild-wasm/lib/browser.js';
 import { pathToFileURL } from 'node:url';
+import { createBuildOutput } from './build-output.mjs';
 const root = process.cwd();
 const assetVersion =
   process.env.GITHUB_SHA?.slice(0, 12) || Date.now().toString(36);
@@ -91,154 +92,159 @@ const plugin = {
     });
   },
 };
-// Rebuild from source so removed products and images do not linger in output.
-const outputDirectory = path.resolve(root, 'dist');
-if (path.dirname(outputDirectory) !== root)
-  throw new Error('Invalid output directory');
-fs.rmSync(outputDirectory, { recursive: true, force: true });
-fs.mkdirSync(outputDirectory, { recursive: true });
-const common = {
-  bundle: true,
-  write: false,
-  plugins: [plugin],
-  define: {
-    'process.env.NODE_ENV': '"production"',
-    __PUBLIC_CONFIG__: JSON.stringify(publicConfig),
-    __ASSET_VERSION__: JSON.stringify(assetVersion),
-  },
-  jsx: 'automatic',
-  logLevel: 'warning',
-  minify: true,
-};
-const client = await esbuild.build({
-  ...common,
-  entryPoints: ['src/client.tsx'],
-  platform: 'browser',
-  format: 'esm',
-});
-fs.writeFileSync('dist/app.js', client.outputFiles[0].contents);
-const server = await esbuild.build({
-  ...common,
-  entryPoints: ['src/server.tsx'],
-  platform: 'node',
-  format: 'cjs',
-  external: ['node:*'],
-});
-fs.writeFileSync('dist/render.cjs', server.outputFiles[0].contents);
-const { render, pageTitles } = await import(
-  pathToFileURL(path.join(root, 'dist/render.cjs')).href
-);
-fs.cpSync('public', 'dist', { recursive: true });
-// Separate entry keeps Three.js and the 3D assets out of checkout/staff bundles.
-const ritual = await esbuild.build({
-  ...common,
-  entryPoints: ['src/ritual/main.tsx'],
-  platform: 'browser',
-  format: 'esm',
-});
-fs.writeFileSync('dist/ritual/ritual.js', ritual.outputFiles[0].contents);
-// Lazy V60 grind scene: loaded on demand by the home page, never in app.js.
-const grind = await esbuild.build({
-  ...common,
-  entryPoints: ['src/ritual/v60-grind.tsx'],
-  platform: 'browser',
-  format: 'esm',
-});
-fs.writeFileSync(
-  'dist/assets/ritual/v60-grind.js',
-  grind.outputFiles[0].contents,
-);
-fs.writeFileSync(
-  'dist/style.css',
-  fs.readFileSync('src/styles/globals.css', 'utf8') +
-    '\n' +
-    fs.readFileSync('src/styles/v60-story.css', 'utf8'),
-);
-execFileSync(
-  process.execPath,
-  [
-    path.join(root, 'node_modules', 'tailwindcss', 'lib', 'cli.js'),
-    '-i',
-    path.join(root, 'src', 'styles', 'tailwind.css'),
-    '-o',
-    path.join(root, 'dist', 'tailwind.css'),
-    '--minify',
-  ],
-  { cwd: root, stdio: 'inherit' },
-);
-const products = JSON.parse(
-  fs.readFileSync('src/data/products.json', 'utf8').replace(/^\uFEFF/, ''),
-);
-const routes = [
-  ...Object.keys(pageTitles),
-  ...products.map((p) => '/product/' + p.slug),
-];
-for (const route of routes) {
-  const product = products.find((p) => route === '/product/' + p.slug);
-  const title = product ? product.name : pageTitles[route] || 'Bareeq';
-  const html = createDocument(title, render(route));
-  const dir = path.join('dist', route);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'index.html'), versionAssets(html));
+// Build in an isolated directory; publish only once all output is complete.
+const output = createBuildOutput(root);
+const outputDirectory = output.directory;
+const outputPath = (name) => path.join(outputDirectory, name);
+function writeOutput(name, contents) {
+  const target = outputPath(name);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, contents);
 }
-fs.writeFileSync(path.join(outputDirectory, '.nojekyll'), '');
-// The rendering module can already be absent if the build was interrupted
-// after prerendering. Its absence is harmless because it is never deployed.
-fs.rmSync('dist/render.cjs', { force: true });
-fs.writeFileSync(
-  'dist/404.html',
-  versionAssets(createDocument('Page not found', render('/404'))),
-);
-// GitHub Pages can serve the custom 404 document for a deep staff URL before
-// looking up a nested index file. Keep a deterministic fallback for those
-// three protected entrypoints.
-const staffFallback = `<script>(function(){var p=location.pathname.replace(/\\/$/,'');var m={'/bareeq-coffee/dashboard':'/bareeq-coffee/dashboard/index.html','/dashboard':'/bareeq-coffee/dashboard/index.html','/bareeq-coffee/founder':'/bareeq-coffee/founder/index.html','/founder':'/bareeq-coffee/founder/index.html','/bareeq-coffee/cashier':'/bareeq-coffee/cashier/index.html','/cashier':'/bareeq-coffee/cashier/index.html'};if(m[p]&&location.pathname!==m[p])location.replace(m[p]);var h=location.hash.replace(/^#/,'');if(m[h])location.replace(m[h]);})();</script>`;
-fs.writeFileSync(
-  'dist/404.html',
-  fs
-    .readFileSync('dist/404.html', 'utf8')
-    .replace('</head>', staffFallback + '</head>'),
-);
-// GitHub Pages project sites are served below /bareeq-coffee. Rewrite
-// document and manifest asset URLs for that deployment target.
-if (process.env.DEPLOY_TARGET === 'github-pages') {
-  const walk = (directory) => {
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      const file = path.join(directory, entry.name);
-      if (entry.isDirectory()) walk(file);
-      else if (/\.(html|js|css|webmanifest)$/.test(entry.name)) {
-        let source = fs.readFileSync(file, 'utf8');
-        if (entry.name.endsWith('.html')) {
-          source = source
-            .replaceAll('href="/', 'href="/bareeq-coffee/')
-            .replaceAll('src="/', 'src="/bareeq-coffee/')
-            .replaceAll('"/founder"', '"/bareeq-coffee/founder"')
-            .replaceAll('"/dashboard"', '"/bareeq-coffee/dashboard"')
-            .replaceAll('"/cashier"', '"/bareeq-coffee/cashier"');
-        } else if (entry.name.endsWith('.webmanifest')) {
-          source = source
-            .replaceAll(
-              '"start_url":"/founder"',
-              '"start_url":"/bareeq-coffee/founder/"',
-            )
-            .replaceAll(
-              '"start_url": "/founder"',
-              '"start_url": "/bareeq-coffee/founder/"',
-            )
-            .replaceAll('"id":"/founder"', '"id":"/bareeq-coffee/founder"')
-            .replaceAll('"id": "/founder"', '"id": "/bareeq-coffee/founder"');
-        }
-        source = source
-          .replaceAll('url(/assets/', 'url(/bareeq-coffee/assets/')
-          .replaceAll("'/assets/", "'/bareeq-coffee/assets/")
-          .replaceAll('"/assets/', '"/bareeq-coffee/assets/')
-          .replace(/(?<!bareeq-coffee)\/assets\//g, '/bareeq-coffee/assets/')
-          .replaceAll('"scope":"/"', '"scope":"/bareeq-coffee/"')
-          .replaceAll('"scope": "/"', '"scope": "/bareeq-coffee/"');
-        fs.writeFileSync(file, source);
-      }
-    }
+try {
+  const common = {
+    bundle: true,
+    write: false,
+    plugins: [plugin],
+    define: {
+      'process.env.NODE_ENV': '"production"',
+      __PUBLIC_CONFIG__: JSON.stringify(publicConfig),
+      __ASSET_VERSION__: JSON.stringify(assetVersion),
+    },
+    jsx: 'automatic',
+    logLevel: 'warning',
+    minify: true,
   };
-  walk('dist');
+  const client = await esbuild.build({
+    ...common,
+    entryPoints: ['src/client.tsx'],
+    platform: 'browser',
+    format: 'esm',
+  });
+  writeOutput('app.js', client.outputFiles[0].contents);
+  const server = await esbuild.build({
+    ...common,
+    entryPoints: ['src/server.tsx'],
+    platform: 'node',
+    format: 'cjs',
+    external: ['node:*'],
+  });
+  writeOutput('render.cjs', server.outputFiles[0].contents);
+  const { render, pageTitles } = await import(
+    pathToFileURL(outputPath('render.cjs')).href
+  );
+  fs.cpSync('public', outputDirectory, { recursive: true });
+  // Separate entry keeps Three.js and the 3D assets out of checkout/staff bundles.
+  const ritual = await esbuild.build({
+    ...common,
+    entryPoints: ['src/ritual/main.tsx'],
+    platform: 'browser',
+    format: 'esm',
+  });
+  writeOutput('ritual/ritual.js', ritual.outputFiles[0].contents);
+  // Lazy V60 grind scene: loaded on demand by the home page, never in app.js.
+  const grind = await esbuild.build({
+    ...common,
+    entryPoints: ['src/ritual/v60-grind.tsx'],
+    platform: 'browser',
+    format: 'esm',
+  });
+  writeOutput('assets/ritual/v60-grind.js', grind.outputFiles[0].contents);
+  writeOutput(
+    'style.css',
+    fs.readFileSync('src/styles/globals.css', 'utf8') +
+      '\n' +
+      fs.readFileSync('src/styles/v60-story.css', 'utf8'),
+  );
+  execFileSync(
+    process.execPath,
+    [
+      path.join(root, 'node_modules', 'tailwindcss', 'lib', 'cli.js'),
+      '-i',
+      path.join(root, 'src', 'styles', 'tailwind.css'),
+      '-o',
+      outputPath('tailwind.css'),
+      '--minify',
+    ],
+    { cwd: root, stdio: 'inherit' },
+  );
+  const products = JSON.parse(
+    fs.readFileSync('src/data/products.json', 'utf8').replace(/^\uFEFF/, ''),
+  );
+  const routes = [
+    ...Object.keys(pageTitles),
+    ...products.map((p) => '/product/' + p.slug),
+  ];
+  for (const route of routes) {
+    const product = products.find((p) => route === '/product/' + p.slug);
+    const title = product ? product.name : pageTitles[route] || 'Bareeq';
+    const html = createDocument(title, render(route));
+    const dir = outputPath(route);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'index.html'), versionAssets(html));
+  }
+  fs.writeFileSync(path.join(outputDirectory, '.nojekyll'), '');
+  // The rendering module can already be absent if the build was interrupted
+  // after prerendering. Its absence is harmless because it is never deployed.
+  fs.rmSync(outputPath('render.cjs'), { force: true });
+  fs.writeFileSync(
+    outputPath('404.html'),
+    versionAssets(createDocument('Page not found', render('/404'))),
+  );
+  // GitHub Pages can serve the custom 404 document for a deep staff URL before
+  // looking up a nested index file. Keep a deterministic fallback for those
+  // three protected entrypoints.
+  const staffFallback = `<script>(function(){var p=location.pathname.replace(/\\/$/,'');var m={'/bareeq-coffee/dashboard':'/bareeq-coffee/dashboard/index.html','/dashboard':'/bareeq-coffee/dashboard/index.html','/bareeq-coffee/founder':'/bareeq-coffee/founder/index.html','/founder':'/bareeq-coffee/founder/index.html','/bareeq-coffee/cashier':'/bareeq-coffee/cashier/index.html','/cashier':'/bareeq-coffee/cashier/index.html'};if(m[p]&&location.pathname!==m[p])location.replace(m[p]);var h=location.hash.replace(/^#/,'');if(m[h])location.replace(m[h]);})();</script>`;
+  fs.writeFileSync(
+    outputPath('404.html'),
+    fs
+      .readFileSync(outputPath('404.html'), 'utf8')
+      .replace('</head>', staffFallback + '</head>'),
+  );
+  // GitHub Pages project sites are served below /bareeq-coffee. Rewrite
+  // document and manifest asset URLs for that deployment target.
+  if (process.env.DEPLOY_TARGET === 'github-pages') {
+    const walk = (directory) => {
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        const file = path.join(directory, entry.name);
+        if (entry.isDirectory()) walk(file);
+        else if (/\.(html|js|css|webmanifest)$/.test(entry.name)) {
+          let source = fs.readFileSync(file, 'utf8');
+          if (entry.name.endsWith('.html')) {
+            source = source
+              .replaceAll('href="/', 'href="/bareeq-coffee/')
+              .replaceAll('src="/', 'src="/bareeq-coffee/')
+              .replaceAll('"/founder"', '"/bareeq-coffee/founder"')
+              .replaceAll('"/dashboard"', '"/bareeq-coffee/dashboard"')
+              .replaceAll('"/cashier"', '"/bareeq-coffee/cashier"');
+          } else if (entry.name.endsWith('.webmanifest')) {
+            source = source
+              .replaceAll(
+                '"start_url":"/founder"',
+                '"start_url":"/bareeq-coffee/founder/"',
+              )
+              .replaceAll(
+                '"start_url": "/founder"',
+                '"start_url": "/bareeq-coffee/founder/"',
+              )
+              .replaceAll('"id":"/founder"', '"id":"/bareeq-coffee/founder"')
+              .replaceAll('"id": "/founder"', '"id": "/bareeq-coffee/founder"');
+          }
+          source = source
+            .replaceAll('url(/assets/', 'url(/bareeq-coffee/assets/')
+            .replaceAll("'/assets/", "'/bareeq-coffee/assets/")
+            .replaceAll('"/assets/', '"/bareeq-coffee/assets/')
+            .replace(/(?<!bareeq-coffee)\/assets\//g, '/bareeq-coffee/assets/')
+            .replaceAll('"scope":"/"', '"scope":"/bareeq-coffee/"')
+            .replaceAll('"scope": "/"', '"scope": "/bareeq-coffee/"');
+          fs.writeFileSync(file, source);
+        }
+      }
+    };
+    walk(outputDirectory);
+  }
+  await output.publish();
+  console.log('Built ' + routes.length + ' prerendered pages.');
+} finally {
+  output.cleanup();
 }
-console.log('Built ' + routes.length + ' prerendered pages.');

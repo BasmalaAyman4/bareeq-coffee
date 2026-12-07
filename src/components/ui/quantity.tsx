@@ -1,6 +1,7 @@
 import { Button } from '@/components/ui/button';
 import { Minus, Plus } from 'lucide-react';
-import { useCopy } from '@/i18n/i18n-provider';
+import { useCopy, useI18n } from '@/i18n/i18n-provider';
+import { formatQuantity } from '@/lib/number-format';
 export function Quantity({
   value,
   onChange,
@@ -11,6 +12,7 @@ export function Quantity({
   name?: string;
 }) {
   const tr = useCopy();
+  const { language } = useI18n();
   return (
     <div className="quantity">
       <Button
@@ -22,7 +24,7 @@ export function Quantity({
       >
         <Minus size={16} />
       </Button>
-      <output aria-label={tr(name)}>{value}</output>
+      <output aria-label={tr(name)}>{formatQuantity(value, language)}</output>
       <Button
         className="quantity-button"
         variant="ghost"
