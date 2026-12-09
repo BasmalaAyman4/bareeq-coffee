@@ -23,8 +23,14 @@ import {
   useInventoryRead,
   useInventoryItemSelection,
 } from './hooks';
-import { displayMoney, formatQuantity, fromMinor, unitLabel } from './format';
-import { ItemForm, VendorAssociation, VendorForm } from './entity-forms';
+import {
+  displayMoney,
+  formatInventoryQuantity,
+  formatQuantity,
+  fromMinor,
+  unitLabel,
+} from './format';
+import { ItemForm, VendorForm } from './entity-forms';
 import { PurchaseDetails, PurchaseForm } from './purchase-forms';
 import { WastageView } from './wastage-view';
 import { StockEntryForm, stockReasonLabel } from './stock-entry-form';
@@ -52,12 +58,13 @@ type View =
   'overview' | 'items' | 'vendors' | 'purchases' | 'movements' | 'waste';
 
 type Modal =
+  | { kind: 'adjustment-picker' }
   | {
       kind: 'stock';
       item: InventoryItem;
       action: 'opening' | 'adjustment' | 'waste';
     }
-  | { kind: 'associate' | 'purchase-create'; vendor?: Vendor }
+  | { kind: 'purchase-create'; vendor?: Vendor }
   | { kind: 'purchase' | 'count'; id: string };
 
 type FullPageForm =
@@ -438,17 +445,18 @@ function InventoryPanel({
 
   const currentMeta = headerMeta[view === 'waste' ? 'movements' : view];
 
-  const modalTitle = modal
-    ? modal.kind === 'count'
-      ? label('تفاصيل الجرد', 'Stock count details')
-      : modal.kind === 'stock'
-        ? statusLabel(modal.action, isArabic)
-        : modal.kind === 'associate'
-          ? label('ربط صنف بالمورد', 'Associate vendor item')
-          : modal.kind === 'purchase-create'
-            ? label('إنشاء أمر شراء جديد', 'Create purchase order')
-            : label('تفاصيل أمر الشراء والاستلام', 'Purchase & receiving')
-    : '';
+  const modalTitle =
+    modal?.kind === 'adjustment-picker'
+      ? label('تسوية المخزون', 'Stock Adjustment')
+      : modal
+        ? modal.kind === 'count'
+          ? label('تفاصيل الجرد', 'Stock count details')
+          : modal.kind === 'stock'
+            ? statusLabel(modal.action, isArabic)
+            : modal.kind === 'purchase-create'
+              ? label('إنشاء أمر شراء جديد', 'Create purchase order')
+              : label('تفاصيل أمر الشراء والاستلام', 'Purchase & receiving')
+        : '';
 
   return (
     <section className="grid gap-5">
@@ -459,6 +467,15 @@ function InventoryPanel({
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {scopeControls}
+            {view === 'movements' && (
+              <UIButton
+                tone="secondary"
+                leadingIcon="scale"
+                onClick={() => openModal({ kind: 'adjustment-picker' })}
+              >
+                {label('تسوية المخزون', 'Stock Adjustment')}
+              </UIButton>
+            )}
             {view === 'items' && (
               <UIButton
                 tone="primary"
@@ -778,8 +795,11 @@ function InventoryPanel({
                               </strong>
                               <span className="text-xs text-[#7A6E68]">
                                 {i.sku} ·{' '}
-                                {formatQuantity(i.available_quantity, language)}{' '}
-                                {i.base_unit}
+                                {formatInventoryQuantity(
+                                  i.available_quantity,
+                                  i.base_unit,
+                                  language,
+                                )}
                               </span>
                             </div>
                           </div>
@@ -788,6 +808,25 @@ function InventoryPanel({
                           </StatusBadge>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
+                          <span className="me-auto text-xs text-[#7A6E68]">
+                            {label('محجوز', 'Reserved')}{' '}
+                            <bdi>
+                              {formatInventoryQuantity(
+                                i.reserved_quantity,
+                                i.base_unit,
+                                language,
+                              )}
+                            </bdi>
+                            {' · '}
+                            {label('حد إعادة الطلب', 'Reorder level')}{' '}
+                            <bdi>
+                              {formatInventoryQuantity(
+                                i.minimum_quantity,
+                                i.base_unit,
+                                language,
+                              )}
+                            </bdi>
+                          </span>
                           <UIButton
                             size="xs"
                             tone="secondary"
@@ -798,50 +837,6 @@ function InventoryPanel({
                           >
                             {label('تعديل', 'Edit')}
                           </UIButton>
-                          {i.active && (
-                            <>
-                              <UIButton
-                                size="xs"
-                                tone="soft"
-                                disabled={i.has_inventory_history}
-                                onClick={() =>
-                                  openModal({
-                                    kind: 'stock',
-                                    item: i,
-                                    action: 'opening',
-                                  })
-                                }
-                              >
-                                {label('رصيد افتتاحي', 'Opening')}
-                              </UIButton>
-                              <UIButton
-                                size="xs"
-                                tone="secondary"
-                                onClick={() =>
-                                  openModal({
-                                    kind: 'stock',
-                                    item: i,
-                                    action: 'waste',
-                                  })
-                                }
-                              >
-                                {label('هالك', 'Waste')}
-                              </UIButton>
-                              <UIButton
-                                size="xs"
-                                tone="secondary"
-                                onClick={() =>
-                                  openModal({
-                                    kind: 'stock',
-                                    item: i,
-                                    action: 'adjustment',
-                                  })
-                                }
-                              >
-                                {label('تسوية', 'Adjust')}
-                              </UIButton>
-                            </>
-                          )}
                         </div>
                       </div>
                     );
@@ -879,12 +874,19 @@ function InventoryPanel({
                       cell: (i) => (
                         <div>
                           <strong className="block">
-                            {formatQuantity(i.available_quantity, language)}{' '}
-                            {i.base_unit}
+                            {formatInventoryQuantity(
+                              i.available_quantity,
+                              i.base_unit,
+                              language,
+                            )}
                           </strong>
                           <span className="text-xs text-[#8A7D77]">
                             {label('محجوز', 'Reserved')}:{' '}
-                            {formatQuantity(i.reserved_quantity, language)}
+                            {formatInventoryQuantity(
+                              i.reserved_quantity,
+                              i.base_unit,
+                              language,
+                            )}
                           </span>
                         </div>
                       ),
@@ -894,8 +896,11 @@ function InventoryPanel({
                       header: label('الحد الأدنى', 'Min Stock'),
                       cell: (i) => (
                         <span>
-                          {formatQuantity(i.minimum_quantity, language)}{' '}
-                          {i.base_unit}
+                          {formatInventoryQuantity(
+                            i.minimum_quantity,
+                            i.base_unit,
+                            language,
+                          )}
                         </span>
                       ),
                     },
@@ -948,50 +953,6 @@ function InventoryPanel({
                               openFullForm({ kind: 'item', item: i })
                             }
                           />
-                          {i.active && (
-                            <>
-                              <UIButton
-                                size="xs"
-                                tone="soft"
-                                disabled={i.has_inventory_history}
-                                onClick={() =>
-                                  openModal({
-                                    kind: 'stock',
-                                    item: i,
-                                    action: 'opening',
-                                  })
-                                }
-                              >
-                                {label('افتتاحي', 'Opening')}
-                              </UIButton>
-                              <UIButton
-                                size="xs"
-                                tone="secondary"
-                                onClick={() =>
-                                  openModal({
-                                    kind: 'stock',
-                                    item: i,
-                                    action: 'waste',
-                                  })
-                                }
-                              >
-                                {label('هالك', 'Waste')}
-                              </UIButton>
-                              <UIButton
-                                size="xs"
-                                tone="secondary"
-                                onClick={() =>
-                                  openModal({
-                                    kind: 'stock',
-                                    item: i,
-                                    action: 'adjustment',
-                                  })
-                                }
-                              >
-                                {label('تسوية', 'Adjust')}
-                              </UIButton>
-                            </>
-                          )}
                         </div>
                       ),
                     },
@@ -1057,15 +1018,18 @@ function InventoryPanel({
                           >
                             {label('تعديل', 'Edit')}
                           </UIButton>
-                          {v.active && (
+                          {v.active && scope.organization.procurement && (
                             <UIButton
                               size="xs"
-                              tone="soft"
+                              tone="primary"
                               onClick={() =>
-                                openModal({ kind: 'associate', vendor: v })
+                                openModal({
+                                  kind: 'purchase-create',
+                                  vendor: v,
+                                })
                               }
                             >
-                              {label('ربط صنف', 'Link item')}
+                              {label('شراء جديد', 'New Purchase')}
                             </UIButton>
                           )}
                         </div>
@@ -1151,15 +1115,6 @@ function InventoryPanel({
                             />
                             {v.active && (
                               <>
-                                <UIButton
-                                  size="xs"
-                                  tone="soft"
-                                  onClick={() =>
-                                    openModal({ kind: 'associate', vendor: v })
-                                  }
-                                >
-                                  {label('ربط صنف / سعر', 'Link item')}
-                                </UIButton>
                                 {scope.organization.procurement && (
                                   <UIButton
                                     size="xs"
@@ -1189,9 +1144,6 @@ function InventoryPanel({
                       tab={vendorTab}
                       onTab={setVendorTab}
                       onClose={() => setSelectedVendor(null)}
-                      onAssociate={() =>
-                        openModal({ kind: 'associate', vendor: selectedVendor })
-                      }
                       onNewPurchase={() =>
                         openModal({
                           kind: 'purchase-create',
@@ -1444,6 +1396,38 @@ function InventoryPanel({
         }
         onClose={() => setModal(null)}
       >
+        {modal?.kind === 'adjustment-picker' && (
+          <div className="grid gap-3">
+            {movementItems.isPending && <InventoryLoading />}
+            <InventoryError error={movementItems.error} />
+            <Select
+              aria-label={label(
+                'اختر صنفًا للتسوية',
+                'Select an item to adjust',
+              )}
+              value=""
+              onChange={(event) => {
+                const item = movementItems.data?.find(
+                  (row) => row.id === event.target.value && row.active,
+                );
+                if (item)
+                  openModal({ kind: 'stock', action: 'adjustment', item });
+              }}
+            >
+              <option value="" disabled>
+                {label('اختر صنفًا للتسوية', 'Select an item to adjust')}
+              </option>
+              {movementItems.data
+                ?.filter((item) => item.active)
+                .map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {isArabic && item.name_ar ? item.name_ar : item.name} (
+                    {item.sku})
+                  </option>
+                ))}
+            </Select>
+          </div>
+        )}
         {modal?.kind === 'stock' && (
           <StockEntryForm
             key={`${modal.item.id}:${modal.action}`}
@@ -1451,13 +1435,6 @@ function InventoryPanel({
             item={modal.item}
             kind={modal.action}
             onCancel={() => setModal(null)}
-            onDone={done}
-          />
-        )}
-        {modal?.kind === 'associate' && modal.vendor && (
-          <VendorAssociation
-            scope={scope}
-            vendor={modal.vendor}
             onDone={done}
           />
         )}
@@ -1519,7 +1496,6 @@ function VendorDetailDrawer({
   tab,
   onTab,
   onClose,
-  onAssociate,
   onNewPurchase,
 }: {
   scope: InventoryScope;
@@ -1527,7 +1503,6 @@ function VendorDetailDrawer({
   tab: 'details' | 'items';
   onTab: (t: 'details' | 'items') => void;
   onClose: () => void;
-  onAssociate: () => void;
   onNewPurchase: () => void;
 }) {
   const { label, isArabic, language } = useInventoryLabels();
@@ -1563,14 +1538,6 @@ function VendorDetailDrawer({
           />
           {vendor.active && (
             <>
-              <UIButton
-                size="xs"
-                tone="soft"
-                leadingIcon="plus"
-                onClick={onAssociate}
-              >
-                {label('ربط صنف', 'Link item')}
-              </UIButton>
               {scope.organization.procurement && (
                 <UIButton
                   size="xs"

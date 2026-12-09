@@ -6,6 +6,7 @@ export type NumericRule =
       unit?: string;
       baseUnit?: string;
       factor?: number | string;
+      inputPrecision?: number;
       allowZero?: boolean;
       signed?: boolean;
     }
@@ -30,7 +31,9 @@ function precision(rule: NumericRule) {
     ? 0
     : rule.kind === 'money'
       ? currencyDigits(rule.currency) + (rule.fractionalMinor ? 6 : 0)
-      : 6;
+      : rule.kind === 'quantity'
+        ? (rule.inputPrecision ?? 6)
+        : 6;
 }
 export function numericAttributes(rule: NumericRule) {
   const signed = rule.kind !== 'money' && rule.signed;
@@ -46,9 +49,12 @@ export function numericAttributes(rule: NumericRule) {
     inputMode: whole(rule) ? ('numeric' as const) : ('decimal' as const),
   };
 }
-function micros(value: string) {
+function scaledDecimal(value: string, digits = 6) {
   const [integer, fraction = ''] = value.split('.');
-  return BigInt(integer || '0') * 1000000n + BigInt(fraction.padEnd(6, '0'));
+  return (
+    BigInt(integer || '0') * 10n ** BigInt(digits) +
+    BigInt(fraction.padEnd(digits, '0'))
+  );
 }
 export function validateNumericValue(
   value: string,
@@ -73,7 +79,8 @@ export function validateNumericValue(
   const fraction = rawFraction.replace(/0+$/, '');
   if (
     fraction.length > precision(rule) ||
-    (rule.kind === 'quantity' && rawFraction.length > 6)
+    (rule.kind === 'quantity' &&
+      rawFraction.length > (rule.inputPrecision ?? 6))
   )
     return 'precision';
   if (rule.kind === 'quantity' && rule.factor != null && !whole(rule)) {
@@ -86,10 +93,12 @@ export function validateNumericValue(
       .replace(/^-/, '')
       .replace(/(\.\d*?)0+$/, '$1')
       .replace(/\.$/, '');
-    const base = micros(normalized) * micros(factor);
-    if (rule.baseUnit === 'piece' && base % 1000000000000n !== 0n)
+    const scale = 10n ** BigInt(precision(rule));
+    const base =
+      scaledDecimal(normalized, precision(rule)) * scaledDecimal(factor);
+    if (rule.baseUnit === 'piece' && base % (scale * 1000000n) !== 0n)
       return 'pieces';
-    if (base % 1000000n !== 0n) return 'conversionPrecision';
+    if (base % scale !== 0n) return 'conversionPrecision';
   }
   const min = options.min ?? numericAttributes(rule).min;
   if (min != null && n < Number(min)) return 'min';

@@ -1185,6 +1185,433 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
     },
   );
   await migration('20261204233204_stock_count_ledger_ux.sql');
+  await migration('20261209140648_inventory_item_opening.sql');
+  await migration('20261209141654_inventory_edit_opening.sql');
+  await migration('20261209153853_supplier_packages.sql');
+  await t.test(
+    'supplier and packages save atomically, preserve purchase snapshots, and never move stock',
+    async () => {
+      const save = (
+        supplier,
+        packages = [],
+        key = crypto.randomUUID(),
+        branch = ids.branch,
+        organization = org,
+      ) =>
+        asRole('authenticated', ids.owner, () =>
+          rpc('supplier_save', [
+            organization,
+            'supplier.save',
+            key,
+            JSON.stringify({ branch_id: branch, supplier, packages }),
+          ]),
+        );
+      const links = (vendor, view = 'vendor_items_edit') =>
+        asRole('authenticated', ids.owner, () =>
+          rpc('inventory_read', [org, ids.branch, view, 1, '', vendor, '']),
+        );
+      const empty = await save({ name: 'Supplier without items' });
+      assert.equal((await links(empty.id)).total, 0);
+      const [coffee, milk, cups] = await Promise.all(
+        ['g', 'ml', 'piece'].map((base_unit, index) =>
+          db
+            .query(
+              'insert into public.inventory_items(organization_id,name,sku,base_unit) values($1,$2,$2,$3) returning id',
+              [org, `SUPPLIER-PKG-${index}`, base_unit],
+            )
+            .then((r) => r.rows[0]),
+        ),
+      );
+      const pack = (item, unit_id, pack_size, quoted_cost_minor) => ({
+        item_id: item.id,
+        purchase_label: 'Package',
+        unit_id,
+        pack_size,
+        quoted_cost_minor,
+      });
+      const packages = [
+        pack(coffee, 'kg', '1', '30000'),
+        pack(milk, 'l', '12', '60000'),
+        pack(cups, 'piece', '500', '150000'),
+      ];
+      const snapshot = async () =>
+        (
+          await db.query(
+            'select (select count(*) from public.stock_movements) movements,(select count(*) from public.stock_balances) balances',
+          )
+        ).rows[0];
+      const before = await snapshot();
+      const key = crypto.randomUUID();
+      const vendor = await save(
+        { name: 'Supplier package test' },
+        packages,
+        key,
+      );
+      assert.equal(
+        (await save({ name: 'Supplier package test' }, packages, key)).id,
+        vendor.id,
+      );
+      await assert.rejects(
+        save({ name: 'supplier PACKAGE TEST' }),
+        /DUPLICATE_SUPPLIER/,
+      );
+      const rows = (await links(vendor.id)).rows;
+      assert.equal(rows.length, 3);
+      const forItem = (id) => rows.find((row) => row.item_id === id);
+      assert.equal(
+        Number(forItem(coffee.id).quoted_cost_minor) /
+          Number(forItem(coffee.id).base_factor),
+        30,
+      );
+      assert.equal(
+        Number(forItem(milk.id).quoted_cost_minor) /
+          Number(forItem(milk.id).pack_size),
+        5000,
+      );
+      assert.equal(
+        Number(forItem(cups.id).quoted_cost_minor) /
+          Number(forItem(cups.id).base_factor),
+        300,
+      );
+      assert.deepEqual(await snapshot(), before);
+      const purchase = () =>
+        cmd('purchase.create', {
+          branch_id: ids.branch,
+          vendor_id: vendor.id,
+          items: [
+            { item_id: milk.id, quantity: '1', unit_cost_minor: '60000' },
+          ],
+        });
+      const po = await purchase();
+      await cmd('purchase.order', { id: po.id });
+      await cmd('purchase.receive', {
+        id: po.id,
+        items: [{ item_id: milk.id, quantity: '1' }],
+      });
+      const history = () =>
+        db
+          .query('select * from public.purchase_items where purchase_id=$1', [
+            po.id,
+          ])
+          .then((r) => r.rows);
+      const oldHistory = await history();
+      const beforeEdit = await snapshot();
+      const updated = await save(
+        { id: vendor.id, version: vendor.version, name: 'Supplier updated' },
+        [
+          {
+            ...packages[0],
+            version: forItem(coffee.id).version,
+            quoted_cost_minor: '35000',
+            preferred: true,
+          },
+          { item_id: milk.id, version: forItem(milk.id).version, remove: true },
+          pack(beans, 'g', '150', '1000'),
+        ],
+      );
+      assert.equal((await links(vendor.id)).total, 4);
+      assert.equal((await links(vendor.id, 'vendor_items')).total, 3);
+      assert.equal(
+        Number(
+          (await links(vendor.id)).rows.find((row) => row.item_id === coffee.id)
+            .quoted_cost_minor,
+        ),
+        35000,
+      );
+      assert.equal(
+        (await links(vendor.id)).rows.find((row) => row.item_id === milk.id)
+          .enabled,
+        false,
+      );
+      await assert.rejects(purchase(), /VENDOR_ITEM_REQUIRED/);
+      assert.deepEqual(await history(), oldHistory);
+      assert.deepEqual(await snapshot(), beforeEdit);
+      for (const invalid of [
+        { ...packages[2], pack_size: '1.5' },
+        { ...packages[2], quoted_cost_minor: '-1' },
+        { ...packages[2], unit_id: 'kg' },
+      ]) {
+        await assert.rejects(
+          save(
+            {
+              id: vendor.id,
+              version: updated.version,
+              name: 'Rollback supplier',
+            },
+            [{ ...invalid, version: forItem(cups.id).version }],
+          ),
+        );
+        assert.equal(
+          (
+            await db.query('select name from public.vendors where id=$1', [
+              vendor.id,
+            ])
+          ).rows[0].name,
+          'Supplier updated',
+        );
+      }
+      await assert.rejects(
+        save({ name: 'Duplicate links' }, [packages[0], packages[0]]),
+        /DUPLICATE_SUPPLIER_ITEM/,
+      );
+      await assert.rejects(
+        save(
+          { name: 'Other branch' },
+          [],
+          crypto.randomUUID(),
+          crypto.randomUUID(),
+        ),
+        /FORBIDDEN/,
+      );
+      await assert.rejects(
+        save(
+          { name: 'Other tenant' },
+          [],
+          crypto.randomUUID(),
+          ids.branch,
+          crypto.randomUUID(),
+        ),
+        /FORBIDDEN/,
+      );
+    },
+  );
+  await t.test(
+    'editing metadata and initializing branch stock commits together exactly once',
+    async () => {
+      const metadata = {
+        name: 'Original edit item',
+        sku: 'OPENING-EDIT-TEST',
+        base_unit: 'g',
+        minimum_quantity: '0',
+      };
+      const item = await cmd('item.save', metadata);
+      const payload = {
+        ...metadata,
+        id: item.id,
+        version: item.version,
+        name: 'Edited item',
+        active: true,
+        branch_id: ids.branch,
+        opening: { unit_id: 'kg', quantity: '5', unit_cost_minor: '30000' },
+      };
+      const edit = (data, key = crypto.randomUUID()) =>
+        asRole('authenticated', ids.owner, () =>
+          rpc('inventory_create_with_opening', [
+            org,
+            'item.edit_with_opening',
+            key,
+            JSON.stringify(data),
+          ]),
+        );
+      const readItem = async () =>
+        (
+          await db.query(
+            'select name,version from public.inventory_items where id=$1',
+            [item.id],
+          )
+        ).rows[0];
+      const readLedger = async () =>
+        (
+          await db.query(
+            'select quantity_change,value_change_minor from public.stock_movements where item_id=$1',
+            [item.id],
+          )
+        ).rows;
+      const original = await readItem();
+      await assert.rejects(
+        edit({ ...payload, opening: { ...payload.opening, unit_id: 'ml' } }),
+        /INCOMPATIBLE_UNIT/,
+      );
+      assert.deepEqual(await readItem(), original);
+      assert.deepEqual(await readLedger(), []);
+      const key = crypto.randomUUID();
+      const changed = await edit(payload, key);
+      assert.deepEqual(await edit(payload, key), changed);
+      await assert.rejects(edit(payload), /VERSION_CONFLICT/);
+      const edited = await readItem();
+      assert.equal(edited.name, 'Edited item');
+      await assert.rejects(
+        edit({ ...payload, version: changed.version, name: 'Must roll back' }),
+        /OPENING_STOCK_ALREADY_RECORDED_OR_INVALID/,
+      );
+      assert.deepEqual(await readItem(), edited);
+      const ledger = await readLedger();
+      assert.equal(ledger.length, 1);
+      assert.equal(Number(ledger[0].quantity_change), 5000);
+      assert.equal(Number(ledger[0].value_change_minor), 150000);
+      await cmd('item.save', {
+        ...metadata,
+        id: item.id,
+        version: changed.version,
+        name: 'Metadata only',
+      });
+      assert.deepEqual(await readLedger(), ledger);
+    },
+  );
+  await t.test(
+    'item creation and optional opening stock share an atomic, idempotent transaction',
+    async () => {
+      const metadata = {
+        name: 'Opening test beans',
+        name_ar: '',
+        sku: 'OPENING-TEST',
+        category: '',
+        base_unit: 'g',
+        minimum_quantity: '0',
+      };
+      const payload = {
+        ...metadata,
+        branch_id: ids.branch,
+        opening: {
+          unit_id: 'kg',
+          quantity: '5',
+          unit_cost_minor: '30000',
+          notes: 'Delivery check',
+        },
+      };
+      const create = (data, key = crypto.randomUUID(), user = ids.owner) =>
+        asRole('authenticated', user, () =>
+          rpc('inventory_create_with_opening', [
+            org,
+            'item.create_with_opening',
+            key,
+            JSON.stringify(data),
+          ]),
+        );
+      const key = crypto.randomUUID();
+      const item = await create(payload, key);
+      assert.equal((await create(payload, key)).id, item.id);
+      await assert.rejects(create(payload));
+      await assert.rejects(
+        create(
+          { ...payload, opening: { ...payload.opening, quantity: '6' } },
+          key,
+        ),
+        /IDEMPOTENCY_CONFLICT/,
+      );
+      const movements = await asRole('authenticated', ids.owner, () =>
+        rpc('stock_movements_read', [
+          org,
+          ids.branch,
+          1,
+          '',
+          item.id,
+          'opening',
+        ]),
+      );
+      assert.equal(movements.total, 1);
+      const movement = movements.rows[0];
+      assert.equal(Number(movement.quantity_change), 5000);
+      assert.equal(Number(movement.value_change_minor), 150000);
+      assert.equal(
+        Number(movement.value_change_minor) / Number(movement.quantity_change),
+        30,
+      );
+      assert.equal(movement.actor_id, ids.owner);
+      assert.equal(Number(movement.balance_after), 5000);
+      await cmd('item.save', {
+        ...metadata,
+        id: item.id,
+        version: item.version,
+        name: 'Edited beans',
+      });
+      const balance = (
+        await db.query(
+          'select quantity,value_minor from public.stock_balances where item_id=$1',
+          [item.id],
+        )
+      ).rows[0];
+      assert.equal(Number(balance.quantity), 5000);
+      assert.equal(Number(balance.value_minor), 150000);
+      const without = await cmd('item.save', {
+        ...metadata,
+        sku: 'NO-OPENING-TEST',
+      });
+      assert.equal(
+        (
+          await db.query(
+            'select * from public.stock_movements where item_id=$1',
+            [without.id],
+          )
+        ).rows.length,
+        0,
+      );
+      const pieces = await create({
+        ...payload,
+        sku: 'OPENING-PCS',
+        base_unit: 'piece',
+        opening: { unit_id: 'piece', quantity: '100', unit_cost_minor: '0' },
+      });
+      const volume = await create({
+        ...payload,
+        sku: 'OPENING-VOLUME',
+        base_unit: 'ml',
+        minimum_quantity: '2500',
+        opening: { unit_id: 'l', quantity: '200', unit_cost_minor: '5000' },
+      });
+      const volumeBalance = (
+        await db.query(
+          'select quantity,value_minor from public.stock_balances where item_id=$1',
+          [volume.id],
+        )
+      ).rows[0];
+      assert.equal(Number(volumeBalance.quantity), 200000);
+      assert.equal(Number(volumeBalance.value_minor), 1000000);
+      assert.equal(Number(volume.minimum_quantity), 2500);
+      assert.equal(
+        Number(
+          (
+            await db.query(
+              'select quantity from public.stock_balances where item_id=$1',
+              [pieces.id],
+            )
+          ).rows[0].quantity,
+        ),
+        100,
+      );
+      for (const [unit_id, quantity, unit_cost_minor] of [
+        ['kg', '1', '0'],
+        ['piece', '1.5', '0'],
+        ['piece', '0', '0'],
+        ['piece', '1', ''],
+        ['piece', '1', '-1'],
+      ]) {
+        await assert.rejects(
+          create({
+            ...payload,
+            sku: 'OPENING-INVALID',
+            base_unit: 'piece',
+            opening: { unit_id, quantity, unit_cost_minor },
+          }),
+        );
+        assert.equal(
+          (
+            await db.query(
+              "select id from public.inventory_items where organization_id=$1 and sku='OPENING-INVALID'",
+              [org],
+            )
+          ).rows.length,
+          0,
+        );
+      }
+      await assert.rejects(
+        create(
+          { ...payload, sku: 'OPENING-CASHIER' },
+          crypto.randomUUID(),
+          ids.cashier,
+        ),
+        /FORBIDDEN/,
+      );
+      await assert.rejects(
+        create({
+          ...payload,
+          sku: 'OPENING-OTHER-BRANCH',
+          branch_id: crypto.randomUUID(),
+        }),
+        /FORBIDDEN/,
+      );
+    },
+  );
   await t.test(
     'monthly scheduler creates one draft per eligible branch without inventory mutations',
     async () => {

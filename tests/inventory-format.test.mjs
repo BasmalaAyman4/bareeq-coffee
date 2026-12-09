@@ -31,6 +31,399 @@ new Function(
 });
 const numeric = {};
 const availability = {};
+test('supplier editor stages multiple items, updates one row, and cancels unsaved changes', () => {
+  const jsx = (type, props) => ({ type, props });
+  const deps = {
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    './format': exports,
+    './ui': {
+      useInventoryLabels: () => ({
+        label: (_, en) => en,
+        isArabic: false,
+        language: 'en',
+      }),
+    },
+    './searchable-select': { SearchableSelect: 'picker' },
+    '@/lib/numeric-input': numeric,
+    '@/components/ui/select': { Select: 'select' },
+    '@/components/ui/input': { TextInput: 'input' },
+    '@/components/ui/button': { UIButton: 'button' },
+    '@/components/ui/table': { DataTable: 'table' },
+  };
+  const supplier = {};
+  new Function(
+    'exports',
+    'require',
+    ts.transpileModule(
+      fs.readFileSync('src/features/inventory/supplier-packages.tsx', 'utf8'),
+      {
+        compilerOptions: {
+          module: ts.ModuleKind.CommonJS,
+          jsx: ts.JsxEmit.ReactJSX,
+        },
+      },
+    ).outputText,
+  )(supplier, (name) => deps[name] ?? {});
+  const state = {
+    rows: [],
+    editor: null,
+    setDraft(rows) {
+      this.rows = rows;
+    },
+    setEditor(editor) {
+      state.editor = editor;
+    },
+  };
+  const nodes = (node) =>
+    Array.isArray(node)
+      ? node.flatMap(nodes)
+      : node?.props
+        ? [node, ...nodes(node.props.children)]
+        : [];
+  const render = () =>
+    supplier.SupplierPackages({
+      scope: { organization: { currency: 'EGP' } },
+      state,
+      active: true,
+      busy: false,
+    });
+  const find = (type, predicate = () => true) =>
+    nodes(render()).find((node) => node.type === type && predicate(node.props))
+      .props;
+  const click = (name) =>
+    find('button', (props) => props.children === name).onClick();
+  const change = (type, value, next) =>
+    find(type, (props) => props.value === value).onChange({
+      target: { value: next },
+    });
+
+  for (const [unit, expected] of [
+    ['g', 'kg'],
+    ['ml', 'l'],
+    ['piece', 'piece'],
+  ]) {
+    render().props.actions.props.onClick();
+    const item = {
+      id: unit,
+      name: unit,
+      sku: unit,
+      base_unit: unit,
+      active: true,
+    };
+    find('picker').onSelect(item);
+    assert.equal(state.editor.row.unit, expected);
+    assert.equal(
+      find('button', (props) => props.children === 'Add to List').disabled,
+      true,
+    );
+    change('input', '', 'Bag');
+    change('input', '', '300');
+    click('Add to List');
+    assert.equal(state.editor, null);
+  }
+  assert.equal(find('table').rows.length, 3);
+  const action = (index, name) => {
+    const table = find('table');
+    nodes(
+      table.columns
+        .find((column) => column.key === 'actions')
+        .cell(table.rows[index]),
+    )
+      .find((node) => node.type === 'button' && node.props.children === name)
+      .props.onClick();
+  };
+  action(0, 'Edit');
+  change('select', 'kg', 'g');
+  assert.equal(state.editor.row.quantity, '');
+  click('Cancel');
+  assert.equal(state.rows[0].unit, 'kg');
+  action(0, 'Edit');
+  change('input', '300', '400');
+  click('Update Item');
+  assert.equal(state.rows[0].price, '400');
+  assert.equal(state.rows.length, 3);
+  action(2, 'Remove');
+  assert.equal(state.rows.length, 2);
+  render().props.actions.props.onClick();
+  assert.ok(find('picker').excluded.has('g'));
+  find('picker').onSelect(state.rows[0].item);
+  assert.equal(state.editor.row, undefined);
+  click('Cancel');
+});
+test('opening stock previews the selected unit and clears cost on unit changes', () => {
+  const values = [];
+  let cursor = 0;
+  let language = 'en';
+  const jsx = (type, props) => ({ type, props });
+  const dependencies = {
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    react: {
+      useState(initial) {
+        const i = cursor++;
+        if (!(i in values)) values[i] = initial;
+        return [
+          values[i],
+          (value) => {
+            values[i] = value;
+          },
+        ];
+      },
+    },
+    '@/components/ui/input': { TextInput: 'input' },
+    '@/components/ui/select': { Select: 'select' },
+    '@/lib/numeric-input': numeric,
+    './format': exports,
+    './ui': {
+      useInventoryLabels: () => ({
+        language,
+        isArabic: language === 'ar',
+        label: (ar, en) => (language === 'ar' ? ar : en),
+      }),
+    },
+  };
+  const stock = {};
+  new Function(
+    'exports',
+    'require',
+    ts.transpileModule(
+      fs.readFileSync(
+        'src/features/inventory/opening-stock-fields.tsx',
+        'utf8',
+      ),
+      {
+        compilerOptions: {
+          module: ts.ModuleKind.CommonJS,
+          jsx: ts.JsxEmit.ReactJSX,
+        },
+      },
+    ).outputText,
+  )(stock, (name) => dependencies[name] ?? {});
+  const render = (baseUnit) => {
+    cursor = 0;
+    return stock.OpeningStockFields({
+      baseUnit,
+      scope: { branchId: 'b', organization: { currency: 'EGP', branches: [] } },
+    });
+  };
+  const nodes = (node) =>
+    Array.isArray(node)
+      ? node.flatMap(nodes)
+      : node?.props
+        ? [node, ...nodes(node.props.children)]
+        : [node];
+  for (const [baseUnit, unit, quantity, cost, balance, total] of [
+    ['ml', 'l', '200', '50', '200 L', '10,000.00'],
+    ['g', 'kg', '5', '300', '5 kg', '1,500.00'],
+  ]) {
+    language = 'en';
+    values.length = 0;
+    const field = (name) =>
+      nodes(render(baseUnit)).find((node) => node?.props?.name === name).props;
+    field('opening_cost').onChange({ target: { value: '100' } });
+    field('opening_unit').onChange({ target: { value: unit } });
+    assert.equal(field('opening_cost').value, '');
+    assert.equal(
+      field('opening_cost').suffix,
+      `EGP / ${exports.unitLabel(unit, false)}`,
+    );
+    field('opening_quantity').onChange({ target: { value: quantity } });
+    field('opening_cost').onChange({ target: { value: cost } });
+    const rendered = nodes(render(baseUnit));
+    assert.ok(
+      rendered.some(
+        (node) =>
+          node?.props?.label ===
+          `Cost per ${exports.unitLabel(unit, false, 'full')}`,
+      ),
+    );
+    assert.equal(rendered.filter((node) => node === balance).length, 2);
+    assert.ok(
+      rendered.some((node) => typeof node === 'string' && node.includes(total)),
+    );
+    assert.ok(!rendered.includes('Base-unit cost'));
+    language = 'ar';
+    assert.ok(
+      nodes(render(baseUnit)).some(
+        (node) =>
+          node?.props?.label ===
+          `التكلفة لكل ${exports.unitLabel(unit, true, 'full')}`,
+      ),
+    );
+  }
+});
+test('inventory quantities adopt readable units and localized unit names', () => {
+  for (const [value, unit, expected] of [
+    [200000, 'ml', '200 L'],
+    [45000, 'g', '45 kg'],
+    [1500, 'g', '1.5 kg'],
+    [750, 'ml', '750 ml'],
+    [250, 'g', '250 g'],
+    [500, 'piece', '500 pieces'],
+    ['1000.000001', 'g', '1.000000001 kg'],
+  ])
+    assert.equal(exports.formatInventoryQuantity(value, unit, 'en'), expected);
+  assert.equal(exports.formatInventoryQuantity(200000, 'ml', 'ar'), '200 لتر');
+  for (const [unit, en, ar] of [
+    ['l', 'liter', 'لتر'],
+    ['ml', 'milliliter', 'ملليلتر'],
+    ['kg', 'kilogram', 'كيلوجرام'],
+    ['g', 'gram', 'جرام'],
+    ['piece', 'piece', 'قطعة'],
+  ]) {
+    assert.equal(exports.unitLabel(unit, false, 'full'), en);
+    assert.equal(exports.unitLabel(unit, true, 'full'), ar);
+  }
+});
+test('create and edit share one responsive opening stock form and hide it when ineligible', async () => {
+  const values = [];
+  const calls = [];
+  let cursor = 0;
+  const element = (type, props) => ({ type, props });
+  const dependencies = {
+    'react/jsx-runtime': { jsx: element, jsxs: element },
+    react: {
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in values)) values[index] = initial;
+        return [
+          values[index],
+          (next) => {
+            values[index] = next;
+          },
+        ];
+      },
+    },
+    './hooks': {
+      useInventoryCommand: (_, rpc) => ({
+        execute: async (action, payload) => {
+          calls.push({ rpc, action, payload });
+          return true;
+        },
+      }),
+    },
+    './ui': {
+      useInventoryLabels: () => ({
+        label: (_, en) => en,
+        language: 'en',
+        isArabic: false,
+      }),
+    },
+    './format': { ...exports, ...display },
+    './opening-stock-fields': {
+      OpeningStockFields: 'opening-fields',
+      openingStockPayload: () => ({
+        quantity: '5',
+        unit_id: 'kg',
+        unit_cost_minor: '30000',
+      }),
+    },
+    '@/components/ui/checkbox': { Checkbox: 'checkbox' },
+    '@/components/ui/input': { TextInput: 'input' },
+    '@/components/ui/select': { Select: 'select' },
+  };
+  const forms = {};
+  new Function(
+    'exports',
+    'require',
+    ts.transpileModule(
+      fs.readFileSync('src/features/inventory/entity-forms.tsx', 'utf8'),
+      {
+        compilerOptions: {
+          module: ts.ModuleKind.CommonJS,
+          jsx: ts.JsxEmit.ReactJSX,
+        },
+      },
+    ).outputText,
+  )(forms, (name) => dependencies[name] ?? {});
+  const render = (item) => {
+    cursor = 0;
+    return forms.ItemForm({
+      scope: {
+        branchId: 'branch',
+        organization: { currency: 'EGP', branches: [] },
+      },
+      item,
+      onDone: () => {},
+    });
+  };
+  function find(node, type, name) {
+    if (Array.isArray(node))
+      return node.map((child) => find(child, type, name)).find(Boolean);
+    if (!node) return undefined;
+    return node.type === type && (!name || node.props.name === name)
+      ? node
+      : find(node.props?.children, type, name);
+  }
+  assert.equal(find(render(), 'checkbox').props.checked, false);
+  find(render(), 'checkbox').props.onChange({ target: { checked: true } });
+  assert.ok(find(render(), 'opening-fields'));
+  const createLayout = render().props.children[0].props.className;
+  assert.match(createLayout, /lg:grid-cols-2/);
+  find(render(), 'checkbox').props.onChange({ target: { checked: false } });
+  assert.equal(find(render(), 'opening-fields'), undefined);
+  find(render(), 'input', 'minimum').props.onChange({
+    target: { value: '2.5' },
+  });
+  find(render(), 'select', 'minimum_unit').props.onChange({
+    target: { value: 'g' },
+  });
+  assert.equal(find(render(), 'input', 'minimum').props.value, '2500');
+  find(render(), 'select', 'minimum_unit').props.onChange({
+    target: { value: 'kg' },
+  });
+  assert.equal(find(render(), 'input', 'minimum').props.value, '2.5');
+  const NativeFormData = globalThis.FormData;
+  try {
+    globalThis.FormData = class {
+      get(key) {
+        return { name: 'Beans', sku: 'BEANS', minimum: '0' }[key] ?? '';
+      }
+    };
+    await render().props.onSubmit({ preventDefault() {}, currentTarget: {} });
+    assert.equal(calls[0].action, 'item.save');
+    assert.equal(calls[0].payload.minimum_quantity, '2500');
+    assert.ok(!('opening' in calls[0].payload));
+
+    values.length = 0;
+    const item = {
+      id: 'item',
+      version: 1,
+      active: true,
+      base_unit: 'g',
+      quantity: 0,
+      minimum_quantity: '2500.000001',
+      value_minor: 0,
+      available_quantity: 0,
+      has_inventory_history: false,
+    };
+    assert.equal(find(render(item), 'checkbox').props.checked, false);
+    find(render(item), 'checkbox').props.onChange({
+      target: { checked: true },
+    });
+    assert.ok(find(render(item), 'opening-fields'));
+    assert.equal(render(item).props.children[0].props.className, createLayout);
+    await render(item).props.onSubmit({
+      preventDefault() {},
+      currentTarget: {},
+    });
+    assert.equal(calls[1].action, 'item.edit_with_opening');
+    assert.equal(calls[1].payload.id, 'item');
+    assert.equal(calls[1].payload.minimum_quantity, '2500.000001');
+    assert.equal(calls[1].payload.opening.quantity, '5');
+    const withHistory = { ...item, has_inventory_history: true };
+    assert.equal(find(render(withHistory), 'checkbox'), undefined);
+    assert.equal(find(render(withHistory), 'opening-fields'), undefined);
+    await render(withHistory).props.onSubmit({
+      preventDefault() {},
+      currentTarget: {},
+    });
+    assert.equal(calls[2].action, 'item.save');
+    assert.ok(!('opening' in calls[2].payload));
+  } finally {
+    globalThis.FormData = NativeFormData;
+  }
+  assert.equal(calls.length, 3);
+});
 new Function(
   'exports',
   'require',
@@ -82,6 +475,17 @@ test('shared numeric input rules distinguish pieces, fractional quantities, mone
     numericValidationMessage: message,
   } = numeric;
   const piece = { kind: 'quantity', unit: 'piece' };
+  const reorder = {
+    kind: 'quantity',
+    unit: 'kg',
+    baseUnit: 'g',
+    factor: 1000,
+    inputPrecision: 9,
+    allowZero: true,
+  };
+  assert.equal(validate('2.500000001', reorder), null);
+  assert.equal(validate('2.5000000001', reorder), 'precision');
+  assert.equal(validate('0', reorder), null);
   assert.deepEqual(numericAttributes(piece), {
     min: 1,
     step: 1,

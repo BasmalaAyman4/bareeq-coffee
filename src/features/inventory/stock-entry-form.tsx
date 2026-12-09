@@ -33,6 +33,7 @@ export function stockReasonLabel(
 ) {
   const [code, ...notes] = reason.split(' — ');
   const match = reasons.find((row) => row[0] === code);
+  if (code === 'Opening stock') return label('الرصيد الافتتاحي','Opening stock') + reason.slice(code.length);
   if (match) return [label(match[1], match[2]), ...notes].join(' — ');
   if (reason.startsWith('Manual adjustment: '))
     return `${label('تسوية يدوية', 'Manual adjustment')}: ${reason.slice('Manual adjustment: '.length)}`;

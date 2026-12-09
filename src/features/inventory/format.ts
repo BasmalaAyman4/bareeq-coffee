@@ -1,4 +1,8 @@
-import { currencyDigits, formatMoneyMinor } from '@/lib/number-format';
+import {
+  currencyDigits,
+  formatMoneyMinor,
+  formatQuantity,
+} from '@/lib/number-format';
 export {
   currencyDigits,
   formatQuantity,
@@ -61,15 +65,40 @@ export function previewBaseQuantity(
   return wholePieces ? Number(scaled / 1000000n) : Number(scaled) / 1000000;
 }
 export const displayMoney = formatMoneyMinor;
-export function unitLabel(unit: string, arabic: boolean) {
-  const units: Record<string, [string, string]> = {
-    g: ['g', 'جم'],
-    kg: ['kg', 'كجم'],
-    ml: ['ml', 'مل'],
-    l: ['L', 'لتر'],
-    piece: ['piece', 'قطعة'],
-  };
-  return units[unit.toLowerCase()]?.[arabic ? 1 : 0] ?? unit;
+const units: Record<
+  string,
+  { short: [string, string]; full: [string, string] }
+> = {
+  g: { short: ['g', 'جم'], full: ['gram', 'جرام'] },
+  kg: { short: ['kg', 'كجم'], full: ['kilogram', 'كيلوجرام'] },
+  ml: { short: ['ml', 'مل'], full: ['milliliter', 'ملليلتر'] },
+  l: { short: ['L', 'لتر'], full: ['liter', 'لتر'] },
+  piece: { short: ['piece', 'قطعة'], full: ['piece', 'قطعة'] },
+};
+export function unitLabel(
+  unit: string,
+  arabic: boolean,
+  style: 'short' | 'full' = 'short',
+) {
+  return units[unit.toLowerCase()]?.[style][arabic ? 1 : 0] ?? unit;
+}
+export function unitScale(unit: string) {
+  return unit === 'kg' || unit === 'l' ? 3 : 0;
+}
+export function formatInventoryQuantity(
+  value: number | string,
+  baseUnit: string,
+  locale: string,
+) {
+  const arabic = locale.startsWith('ar');
+  const larger = compatibleCountUnits(baseUnit)[1];
+  const unit = larger && Math.abs(Number(value)) >= 1000 ? larger : baseUnit;
+  const quantity = Number(value) / 10 ** unitScale(unit);
+  const label =
+    unit === 'piece' && !arabic && Math.abs(quantity) !== 1
+      ? 'pieces'
+      : unitLabel(unit, arabic);
+  return `${formatQuantity(quantity, locale, unitScale(unit) + 6)} ${label}`;
 }
 export function compatibleCountUnits(unit: string) {
   return unit === 'g' ? ['g', 'kg'] : unit === 'ml' ? ['ml', 'l'] : [unit];
