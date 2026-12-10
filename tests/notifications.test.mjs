@@ -13,6 +13,35 @@ new Function(
   ).outputText,
 )(capabilities);
 
+const pushHelpers = {};
+new Function(
+  'exports',
+  ts.transpileModule(fs.readFileSync('src/lib/order-push.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText,
+)(pushHelpers);
+
+test('notification setup rejects an operation that never settles and accepts a completed one', async () => {
+  assert.equal(
+    await pushHelpers.withNotificationTimeout(
+      Promise.resolve('registered'),
+      50,
+    ),
+    'registered',
+  );
+  await assert.rejects(
+    pushHelpers.withNotificationTimeout(new Promise(() => {}), 5),
+    /NOTIFICATION_TIMEOUT/,
+  );
+  await assert.rejects(
+    pushHelpers.withNotificationTimeout(
+      Promise.reject(new Error('worker denied')),
+      50,
+    ),
+    /worker denied/,
+  );
+});
+
 test('Android supports a regular browser, Apple asks for Home Screen only when needed', () => {
   const probe = {
     secure: true,

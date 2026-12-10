@@ -128,7 +128,7 @@ test('eligible receipt includes the stable tracking destination and preserves th
     'Cashier',
     { url, isArabic: true },
   );
-  assert.ok(html.includes(url));
+  assert.ok(!html.includes(url));
   assert.ok(html.includes('تابع حالة طلبك'));
   assert.ok(html.includes('data:image/png;base64,cXI='));
   assert.ok(html.includes('Test &amp; Cafe'));

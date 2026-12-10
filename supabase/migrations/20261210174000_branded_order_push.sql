@@ -15,4 +15,13 @@ $$;
 revoke all on function public.bareeq_buzzer_claim_branded() from public, anon, authenticated;
 grant execute on function public.bareeq_buzzer_claim_branded() to service_role;
 
+create function public.bareeq_buzzer_forget_expired(p_token text,p_endpoint text)
+returns void language sql security definer set search_path='' as $$
+  delete from private.digital_buzzer_push p
+  using private.digital_buzzer_tokens t
+  where p.order_id=t.order_id and t.token=p_token and p.endpoint=p_endpoint
+$$;
+revoke all on function public.bareeq_buzzer_forget_expired(text,text) from public,anon,authenticated;
+grant execute on function public.bareeq_buzzer_forget_expired(text,text) to service_role;
+
 commit;

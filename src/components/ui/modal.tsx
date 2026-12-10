@@ -14,6 +14,8 @@ export type DialogProps = {
   dismissible?: boolean;
   closeOnBackdrop?: boolean;
   size?: 'md' | 'lg' | 'xl';
+  placement?: 'center' | 'sheet';
+  direction?: 'ltr' | 'rtl';
 };
 
 const DIALOG_SIZES = {
@@ -34,6 +36,8 @@ export function Dialog({
   dismissible = true,
   closeOnBackdrop = true,
   size = 'lg',
+  placement = 'center',
+  direction,
 }: DialogProps) {
   const tr = useCopy();
   const titleId = useId();
@@ -62,13 +66,19 @@ export function Dialog({
 
   return createPortal(
     <div
-      className="founder-ui fixed inset-0 z-[100] grid place-items-center bg-[#211613]/50 p-3 backdrop-blur-xs sm:p-5"
+      dir={direction}
+      className={cn(
+        'founder-ui fixed inset-0 z-[100] grid justify-items-center bg-[#211613]/50 backdrop-blur-xs',
+        placement === 'sheet' ? 'items-end sm:px-5' : 'items-center p-3 sm:p-5',
+      )}
       onMouseDown={dismissible && closeOnBackdrop ? onClose : undefined}
     >
       <section
         className={cn(
           'flex max-h-[min(90dvh,54rem)] min-h-0 w-full flex-col overflow-hidden rounded-3xl border border-solid border-[#E7DFD8] bg-white shadow-2xl',
           DIALOG_SIZES[size],
+          placement === 'sheet' &&
+            'rounded-b-none pb-[env(safe-area-inset-bottom)]',
         )}
         role="dialog"
         aria-modal="true"

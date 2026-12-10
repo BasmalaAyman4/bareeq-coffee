@@ -9,6 +9,32 @@ async function checked(r: any) {
   if (r.error) throw r.error;
   return r.data;
 }
+
+async function sendPickup(subscription: any, payload: string) {
+  const options = { TTL: 300, urgency: 'high' as const, timeout: 10000 };
+  try {
+    await webpush.sendNotification(subscription, payload, options);
+  } catch (error: any) {
+    // A 429 is a definite rejection. Don't retry ambiguous network failures.
+    const header = error.headers?.['retry-after'];
+    const retryAfter =
+      header === undefined
+        ? 1000
+        : /^\d+$/.test(header)
+          ? Number(header) * 1000
+          : Date.parse(header) - Date.now();
+    if (
+      error.statusCode !== 429 ||
+      !Number.isFinite(retryAfter) ||
+      retryAfter > 5000
+    )
+      throw error;
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.max(1000, retryAfter)),
+    );
+    await webpush.sendNotification(subscription, payload, options);
+  }
+}
 Deno.serve(async (req) => {
   try {
     const runtime = await checked(await db.rpc('bareeq_runtime'));
@@ -62,7 +88,7 @@ Deno.serve(async (req) => {
             const staticHost =
               event.website_url &&
               new URL(event.website_url).hostname.endsWith('.github.io');
-            await webpush.sendNotification(
+            await sendPickup(
               event.subscription,
               JSON.stringify({
                 title: arabic ? 'طلبك جاهز! ☕' : 'Your order is ready! ☕',
@@ -72,11 +98,20 @@ Deno.serve(async (req) => {
                 tag: 'pickup-' + event.token.slice(0, 16),
                 tracking: true,
               }),
-              { TTL: 300, urgency: 'high', timeout: 10000 },
             );
             delivered++;
-          } catch {
-            console.error('Order pickup notification could not be delivered.');
+          } catch (error: any) {
+            if ([404, 410].includes(error.statusCode)) {
+              const removal = await db.rpc('bareeq_buzzer_forget_expired', {
+                p_token: event.token,
+                p_endpoint: event.subscription.endpoint,
+              });
+              if (removal.error)
+                console.error('Expired pickup subscription cleanup failed.');
+            } else
+              console.error(
+                'Order pickup notification could not be delivered.',
+              );
           }
         }),
       );
