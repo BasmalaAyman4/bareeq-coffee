@@ -1194,6 +1194,7 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
   await migration('20261209200534_direct_purchases.sql');
   await migration('20261210141501_menu_product_recipes.sql');
   await migration('20261210144751_digital_buzzer.sql');
+  await migration('20261210174000_branded_order_push.sql');
   await t.test(
     'paid counter buzzer tracks preparation independently and claims push once',
     async () => {
@@ -1344,10 +1345,12 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
         'ready',
       );
       const claims = await db.query(
-        'select * from public.bareeq_buzzer_claim()',
+        'select * from public.bareeq_buzzer_claim_branded()',
       );
       assert.equal(claims.rows.length, 1);
       assert.equal(claims.rows[0].language, 'ar');
+      assert.equal(String(claims.rows[0].order_number), String(order.number));
+      assert.ok(claims.rows[0].cafe_name);
       assert.equal(
         (await db.query('select * from public.bareeq_buzzer_claim()')).rows
           .length,
@@ -1421,6 +1424,19 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
       });
       assert.equal((await ledger(disabled.id)).preparation, null);
       await settings(defaults);
+      const originalSale = await ledger(disabled.id);
+      const beforeRecovery = await balance();
+      const recovered = await edge('buzzer_receipt', { order_id: disabled.id });
+      assert.equal(recovered.state, 'ready');
+      assert.deepEqual(
+        await edge('buzzer_receipt', { order_id: disabled.id }),
+        recovered,
+      );
+      assert.deepEqual(await ledger(disabled.id), {
+        ...originalSale,
+        preparation: 'preparing',
+      });
+      assert.equal(await balance(), beforeRecovery);
       const second = await counterCheckout(1);
       const secondTracking = second.tracking;
       const secondReceipt = await receipt(second.id);

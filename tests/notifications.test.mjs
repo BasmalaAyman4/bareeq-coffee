@@ -4,7 +4,39 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 
-function workerFixture({ fail = false, buzzer = false } = {}) {
+const capabilities = {};
+new Function(
+  'exports',
+  ts.transpileModule(
+    fs.readFileSync('src/lib/order-notification-capability.ts', 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS } },
+  ).outputText,
+)(capabilities);
+
+test('Android supports a regular browser, Apple asks for Home Screen only when needed', () => {
+  const probe = {
+    secure: true,
+    pushApis: true,
+    appleMobile: false,
+    standalone: false,
+    embedded: false,
+  };
+  const check = (overrides) =>
+    capabilities.orderPushCapability({ ...probe, ...overrides });
+  assert.equal(check({}), 'background');
+  assert.equal(check({ appleMobile: true }), 'home_screen');
+  assert.equal(check({ appleMobile: true, standalone: true }), 'background');
+  assert.equal(check({ pushApis: false }), 'foreground');
+  assert.equal(check({ secure: false }), 'foreground');
+  assert.equal(check({ embedded: true }), 'open_browser');
+});
+
+function workerFixture({
+  fail = false,
+  buzzer = false,
+  language = 'ar',
+  websiteUrl,
+} = {}) {
   const calls = [];
   let handler,
     claimed = false,
@@ -26,10 +58,20 @@ function workerFixture({ fail = false, buzzer = false } = {}) {
         };
       if (name === 'bareeq_cleanup_candidates') return { data: [] };
       if (name === 'bareeq_buzzer_cleanup') return { data: null };
-      if (name === 'bareeq_buzzer_claim') {
+      if (name === 'bareeq_buzzer_claim_branded') {
         const data =
           buzzer && !buzzerClaimed
-            ? [{ subscription: {}, language: 'ar', token: 'a'.repeat(64) }]
+            ? [
+                {
+                  subscription: {},
+                  language,
+                  token: 'a'.repeat(64),
+                  order_number: 15,
+                  cafe_name: 'Bareeq',
+                  logo_url: 'https://example.com/logo.png',
+                  website_url: websiteUrl,
+                },
+              ]
             : [];
         buzzerClaimed = true;
         return { data };
@@ -80,6 +122,7 @@ function workerFixture({ fail = false, buzzer = false } = {}) {
       },
     },
     Response,
+    URL,
     console,
     webpush: {
       setVapidDetails() {},
@@ -107,8 +150,28 @@ test('concurrent worker invocations send one localized pickup notification with 
     (call) => call[0] === 'push' && call[1].tracking,
   );
   assert.equal(pickup.length, 1);
-  assert.equal(pickup[0][1].title, 'طلبك جاهز!');
+  assert.equal(pickup[0][1].title, 'طلبك جاهز! ☕');
+  assert.equal(pickup[0][1].body, 'طلب رقم #15 مستنيك عند الكاونتر.\nBareeq');
+  assert.equal(pickup[0][1].icon, 'https://example.com/logo.png');
   assert.equal(pickup[0][1].url, '/track-order/' + 'a'.repeat(64));
+});
+
+test('English pickup alerts use a direct static tracking page on GitHub Pages', async () => {
+  const f = workerFixture({
+    buzzer: true,
+    language: 'en',
+    websiteUrl: 'https://example.github.io/cafe/',
+  });
+  assert.equal((await f.run({ mode: 'notifications' })).status, 200);
+  const pickup = f.calls.find(
+    (call) => call[0] === 'push' && call[1].tracking,
+  )[1];
+  assert.equal(pickup.title, 'Your order is ready! ☕');
+  assert.equal(
+    pickup.body,
+    'Order #15 is waiting for you at the counter.\nBareeq',
+  );
+  assert.equal(pickup.url, '/track-order/#' + 'a'.repeat(64));
 });
 
 test('immediate worker skips cleanup and concurrent scheduled run cannot claim the same events', async () => {

@@ -23,6 +23,7 @@ export function CounterReceipt({
   const { isArabic } = useI18n();
   const [html, setHtml] = useState('');
   const [error, setError] = useState('');
+  const [trackingUnavailable, setTrackingUnavailable] = useState(false);
   const [retry, setRetry] = useState(0);
   const [ready, setReady] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -31,6 +32,7 @@ export function CounterReceipt({
     let cancelled = false;
     setHtml('');
     setError('');
+    setTrackingUnavailable(false);
     setReady(false);
     void (async () => {
       try {
@@ -44,10 +46,11 @@ export function CounterReceipt({
             .single(),
           retry === 0 && checkoutTracking?.state === 'ready'
             ? checkoutTracking
-            : api<ReceiptTracking>('buzzer_receipt', { order_id: orderId }),
+            : api<ReceiptTracking>('buzzer_receipt', {
+                order_id: orderId,
+              }).catch((): ReceiptTracking => ({ state: 'unavailable' })),
         ]);
         if (result.error) throw result.error;
-        const { toDataURL } = await import('qrcode/lib/browser.js');
         // Fixed receipt operator requested by the cafe owner.
         const logo = new URL(
           `${location.pathname.startsWith('/bareeq-coffee') ? '/bareeq-coffee' : ''}/assets/bareeq-logo.png`,
@@ -58,9 +61,16 @@ export function CounterReceipt({
           logo,
           isArabic,
           tracking,
-          toDataURL,
+          async (url, options) =>
+            (await import('qrcode/lib/browser.js')).toDataURL(url, options),
         );
-        if (!cancelled) setHtml(markup);
+        if (!cancelled) {
+          setHtml(markup);
+          setTrackingUnavailable(
+            tracking?.state !== 'not_applicable' &&
+              !markup.includes('class="qr"'),
+          );
+        }
       } catch (failure) {
         if (!cancelled)
           setError(
@@ -107,6 +117,16 @@ export function CounterReceipt({
           ? 'اختاري الطابعة الحرارية، مقياس 100%، وأوقفي رؤوس وتذييلات المتصفح.'
           : 'Select the thermal printer, 100% scale, and disable browser headers and footers.'}
       </p>
+      {trackingUnavailable && (
+        <p role="status">
+          {isArabic
+            ? 'رابط التتبع غير متاح. يمكنك طباعة إيصال البيع الآن.'
+            : 'Tracking is unavailable. You can print the sales receipt now.'}{' '}
+          <button type="button" onClick={() => setRetry((x) => x + 1)}>
+            {isArabic ? 'إعادة المحاولة' : 'Retry tracking'}
+          </button>
+        </p>
+      )}
       {error ? (
         <p role="alert">
           {error}{' '}

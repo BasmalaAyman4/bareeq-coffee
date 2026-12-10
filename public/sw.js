@@ -20,9 +20,13 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title || 'Bareeq', {
       body: data.body || 'Open Bareeq for the latest orders.',
-      icon: orderUrl('/assets/bareeq-logo.png'),
+      icon: /^https:\/\//i.test(data.icon || '')
+        ? data.icon
+        : orderUrl('/assets/bareeq-logo.png'),
       badge: orderUrl('/assets/bareeq-logo.png'),
       tag: data.tag || 'bareeq',
+      renotify: false,
+      ...(data.tracking === true ? { vibrate: [150] } : {}),
       data: { url: orderUrl(data.url), tracking: data.tracking === true },
     }),
   );

@@ -25,7 +25,6 @@ export type ReceiptOrder = {
     order_item_modifiers?: { name: string }[];
   }[];
 };
-export const RECEIPT_SITE = 'https://basmalaayman4.github.io/bareeq-coffee/';
 export type ReceiptTracking =
   | { state: 'ready'; token: string; url: string }
   | { state: 'not_applicable' | 'unavailable' };
@@ -51,25 +50,33 @@ export async function renderCounterReceipt(
   order: ReceiptOrder,
   logo: string,
   isArabic: boolean,
-  tracking: ReceiptTracking,
+  tracking: ReceiptTracking | undefined,
   encode: (
     url: string,
     options: { width: number; margin: number; errorCorrectionLevel: 'M' },
   ) => Promise<string>,
 ) {
-  const url = receiptTrackingUrl(tracking);
-  const qr = await encode(url ?? RECEIPT_SITE, {
-    width: 512,
-    margin: 4,
-    errorCorrectionLevel: 'M',
-  });
+  let url: string | null = null;
+  let qr = '';
+  try {
+    url = receiptTrackingUrl(tracking);
+    if (url) {
+      qr = await encode(url, {
+        width: 512,
+        margin: 4,
+        errorCorrectionLevel: 'M',
+      });
+    }
+  } catch {
+    // Tracking is optional on an otherwise valid sales receipt.
+  }
   return receiptHtml(
     order,
     80,
     logo,
     qr,
     'Karim GAMAL',
-    url ? { url, isArabic } : undefined,
+    url && qr ? { url, isArabic } : undefined,
   );
 }
 const escape = (value: unknown) =>
@@ -109,7 +116,7 @@ export function receiptHtml(
     : 'Track your order';
   const qrSection = tracking
     ? `<section style="text-align:center;break-inside:avoid" dir="${tracking.isArabic ? 'rtl' : 'ltr'}"><strong>${trackingTitle}</strong><div>${tracking.isArabic ? 'امسح الكود وسننبهك عند جاهزية طلبك.' : 'Scan the QR code to know when your order is ready.'}</div><img class="qr" style="width:38mm;height:38mm;margin:2mm auto" src="${escape(qr)}" alt="${trackingTitle}"><div dir="ltr" style="overflow-wrap:anywhere;font-size:9px">${escape(tracking.url)}</div></section>`
-    : `<img class="qr" src="${escape(qr)}" alt="Bareeq website QR">`;
+    : '';
   const currency = order.currency ?? site.currency;
   const amount = (minor: number) => formatMinorAmount(minor, currency, 'en-US');
   const currencyLabel = currency === 'EGP' ? 'ج.م.' : currency;

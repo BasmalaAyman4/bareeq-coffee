@@ -127,11 +127,26 @@ begin
   select os.public_site_url,coalesce(s.print_qr,true) and coalesce(s.enabled,true)
     and target.fulfillment=any(coalesce(s.order_types,array['dine_in','takeaway','counter'])) into public_url,print_qr
     from public.organization_branches b left join public.organization_settings os using(organization_id)
-    left join private.digital_buzzer_settings s using(organization_id) where b.branch_id=target.branch_id;
+    left join private.digital_buzzer_settings s using(organization_id) where b.branch_id=target.branch_id and b.active;
   if not found then return jsonb_build_object('state','unavailable'); end if;
   if not coalesce(print_qr,false) then return jsonb_build_object('state','not_applicable'); end if;
   if target.preparation_status is null then
-    return jsonb_build_object('state',case when p_next='checkout_receipt' then 'unavailable' else 'not_applicable' end);
+    -- Recover an eligible paid counter order on reprint only. The order lock
+    -- above serializes retries. Expiry stays tied to the original sale.
+    if p_next='checkout_receipt' then return jsonb_build_object('state','unavailable'); end if;
+    if target.source<>'cashier' or target.status<>'completed'
+      or target.created_at<=now()-interval '24 hours'
+      or not exists(select 1 from public.payments p where p.order_id=target.id and p.status='collected')
+    then return jsonb_build_object('state','not_applicable'); end if;
+    if public_url is null or public_url !~ '^https://[^/[:space:]?#]+' then
+      return jsonb_build_object('state','unavailable');
+    end if;
+    insert into private.digital_buzzer_tokens(order_id,website_url,expires_at)
+      values(target.id,public_url,target.created_at+interval '24 hours')
+      on conflict(order_id) do nothing;
+    update public.orders set preparation_status='preparing' where id=target.id;
+    insert into public.order_events(order_id,actor_id,event,new_state)
+      values(target.id,p_user,'preparation.tracking_recovered','preparing');
   end if;
   select t.token,coalesce(t.website_url,public_url) into secret,public_url
     from private.digital_buzzer_tokens t where t.order_id=p_order and t.expires_at>now();

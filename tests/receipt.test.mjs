@@ -92,11 +92,29 @@ test('unpaid order is not presented as collected and narrow paper is supported',
   assert.match(html, /Paid amount:<\/span><span>0\.00 /);
   assert.ok(!html.includes('58mm auto'));
 });
-test('QR destination is the public website without order credentials', () => {
-  assert.equal(
-    exports.RECEIPT_SITE,
-    'https://basmalaayman4.github.io/bareeq-coffee/',
-  );
+test('tracking and QR failures leave the paid sales receipt printable', async () => {
+  const token = 'a'.repeat(64);
+  for (const tracking of [
+    { state: 'unavailable' },
+    {
+      state: 'ready',
+      token,
+      url: 'https://example.test/track-order/' + token,
+    },
+  ]) {
+    const html = await exports.renderCounterReceipt(
+      order,
+      'logo',
+      false,
+      tracking,
+      async () => {
+        throw new Error('QR encoder unavailable');
+      },
+    );
+    assert.match(html, /Invoice No\.: 123/);
+    assert.match(html, /Paid amount:/);
+    assert.doesNotMatch(html, /class="qr"|Track your order/);
+  }
 });
 test('eligible receipt includes the stable tracking destination and preserves the printed order', () => {
   const token = 'a'.repeat(64);

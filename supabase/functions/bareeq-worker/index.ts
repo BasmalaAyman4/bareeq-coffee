@@ -49,28 +49,30 @@ Deno.serve(async (req) => {
         runtime.vapid_public,
         runtime.vapid_private,
       );
-      const buzzer = await db.rpc('bareeq_buzzer_claim');
+      const buzzer = await db.rpc('bareeq_buzzer_claim_branded');
       if (buzzer.error && buzzer.error.code !== 'PGRST202')
         console.error('Order pickup notification claim failed.');
       await Promise.all(
         (buzzer.data ?? []).map(async (event: any) => {
           try {
+            const arabic = event.language === 'ar';
+            const message = arabic
+              ? `طلب رقم #${event.order_number} مستنيك عند الكاونتر.`
+              : `Order #${event.order_number} is waiting for you at the counter.`;
+            const staticHost =
+              event.website_url &&
+              new URL(event.website_url).hostname.endsWith('.github.io');
             await webpush.sendNotification(
               event.subscription,
               JSON.stringify({
-                title:
-                  event.language === 'ar'
-                    ? 'طلبك جاهز!'
-                    : 'Your order is ready!',
-                body:
-                  event.language === 'ar'
-                    ? 'تفضل باستلام طلبك من الكاونتر.'
-                    : 'Please collect your order from the counter.',
-                url: '/track-order/' + event.token,
+                title: arabic ? 'طلبك جاهز! ☕' : 'Your order is ready! ☕',
+                body: [message, event.cafe_name].filter(Boolean).join('\n'),
+                icon: event.logo_url,
+                url: '/track-order/' + (staticHost ? '#' : '') + event.token,
                 tag: 'pickup-' + event.token.slice(0, 16),
                 tracking: true,
               }),
-              { TTL: 300, timeout: 10000 },
+              { TTL: 300, urgency: 'high', timeout: 10000 },
             );
             delivered++;
           } catch {

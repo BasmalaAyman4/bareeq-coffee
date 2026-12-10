@@ -5,6 +5,7 @@ import { useI18n } from '@/i18n/i18n-provider';
 import { supabase } from '@/lib/supabase';
 import { api } from '@/services/api';
 import { trackingRoute } from '@/lib/tracking-route';
+import { orderPushCapability } from '@/lib/order-notification-capability';
 import {
   preparationLabel,
   type PreparationStatus,
@@ -26,6 +27,9 @@ export function OrderTracking() {
   const [live, setLive] = useState(false);
   const [sound, setSound] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
+  const [backgroundOrder, setBackgroundOrder] = useState<string | null>(null);
+  const notificationRequest = useRef(false);
+  const backgroundEnabled = !!token && backgroundOrder === token;
   const [alert, setAlert] = useState('');
   const audio = useRef<AudioContext | null>(null);
   const alerted = useRef('');
@@ -117,6 +121,7 @@ export function OrderTracking() {
       data?.status !== 'ready' ||
       !data.sound ||
       !sound ||
+      backgroundEnabled ||
       context?.state !== 'running' ||
       alerted.current === token
     )
@@ -139,71 +144,132 @@ export function OrderTracking() {
     tone.start(time);
     tone.stop(time + 0.55);
     navigator.vibrate?.(150);
-  }, [data, sound, token]);
+  }, [data, sound, token, backgroundEnabled]);
 
   const siteBase =
     typeof location === 'undefined'
       ? ''
       : (trackingRoute(location.pathname)?.[1] ?? '');
-  const supportsPush =
-    typeof window !== 'undefined' &&
-    'serviceWorker' in navigator &&
-    'PushManager' in window &&
-    'Notification' in window;
-  async function enablePush() {
-    const publicKey = data?.publicKey;
-    if (!publicKey || pushBusy) return;
+  async function enableNotifications() {
+    if (!token || notificationRequest.current || backgroundEnabled) return;
+    notificationRequest.current = true;
     setPushBusy(true);
-    try {
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') {
-        setAlert(
-          l(
-            'Notifications were blocked. Keep this page open for live updates.',
-            'الإشعارات محظورة. أبقِ هذه الصفحة مفتوحة لمتابعة طلبك.',
-          ),
-        );
-        return;
+
+    const enableSound = async () => {
+      if (!data?.sound) return false;
+      try {
+        audio.current ??= new AudioContext();
+        await audio.current.resume();
+        const enabled = audio.current.state === 'running';
+        setSound(enabled);
+        return enabled;
+      } catch {
+        return false;
       }
-      const registration = await navigator.serviceWorker.register(
-        siteBase + '/sw.js',
-        { scope: siteBase + '/' },
-      );
-      const active = registration.active
-        ? registration
-        : await navigator.serviceWorker.ready;
-      const base64 = publicKey.replace(/-/g, '+').replace(/_/g, '/');
-      const key = Uint8Array.from(
-        atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')),
-        (char) => char.charCodeAt(0),
-      );
-      const subscription =
-        (await active.pushManager.getSubscription()) ??
-        (await active.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: key,
-        }));
-      await api('buzzer_subscribe', {
-        token,
-        subscription: subscription.toJSON(),
-        language: isArabic ? 'ar' : 'en',
-      });
-      setAlert(
-        l(
-          'Background alert enabled. Delivery follows your device notification settings.',
-          'تم تفعيل إشعار الخلفية. يخضع وصوله لإعدادات الإشعارات على جهازك.',
-        ),
-      );
+    };
+    const soundEnabled = enableSound();
+    const capability = orderPushCapability({
+      secure: window.isSecureContext,
+      pushApis:
+        'serviceWorker' in navigator &&
+        'PushManager' in window &&
+        'Notification' in window,
+      appleMobile:
+        /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1),
+      standalone:
+        matchMedia('(display-mode: standalone)').matches ||
+        (navigator as Navigator & { standalone?: boolean }).standalone === true,
+      embedded: /Instagram|FBAN|FBAV|; wv\)|Line\//i.test(navigator.userAgent),
+    });
+    const publicKey = data?.publicKey;
+    let guidance = '';
+    try {
+      if (data?.push && publicKey && capability === 'background') {
+        const permission =
+          Notification.permission === 'default'
+            ? await Notification.requestPermission()
+            : Notification.permission;
+        if (permission === 'granted') {
+          await navigator.serviceWorker.register(siteBase + '/sw.js', {
+            scope: siteBase + '/',
+          });
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const active = await Promise.race([
+            navigator.serviceWorker.ready,
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(
+                () => reject(new Error('PUSH_WORKER_TIMEOUT')),
+                8000,
+              );
+            }),
+          ]).finally(() => clearTimeout(timer));
+          const base64 = publicKey.replace(/-/g, '+').replace(/_/g, '/');
+          const key = Uint8Array.from(
+            atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')),
+            (char) => char.charCodeAt(0),
+          );
+          const subscription =
+            (await active.pushManager.getSubscription()) ??
+            (await active.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: key,
+            }));
+          await api('buzzer_subscribe', {
+            token,
+            subscription: subscription.toJSON(),
+            language: isArabic ? 'ar' : 'en',
+          });
+          setBackgroundOrder(token);
+          setAlert(
+            l(
+              'Background alerts are on. Check your phone’s notification settings if alerts are muted.',
+              'تم تفعيل الإشعارات في الخلفية. لو الإشعار صامت، راجع إعدادات التنبيهات على موبايلك.',
+            ),
+          );
+          return;
+        }
+        guidance = l(
+          'To get background alerts, allow notifications in your browser settings.',
+          'عشان تستقبل الإشعارات في الخلفية، اسمح بالتنبيهات من إعدادات المتصفح.',
+        );
+      } else if (data?.push && publicKey && capability === 'home_screen') {
+        guidance = l(
+          'For background alerts, add this page to your Home Screen, then open it from there.',
+          'عشان تستقبل الإشعار في الخلفية، أضف الصفحة للشاشة الرئيسية وافتحها من هناك.',
+        );
+      } else if (data?.push && publicKey && capability === 'open_browser') {
+        guidance = l(
+          'For background alerts, open this link in your phone’s browser.',
+          'عشان تستقبل الإشعار في الخلفية، افتح الرابط في متصفح موبايلك.',
+        );
+      }
     } catch {
-      setAlert(
-        l(
-          'Could not enable the background alert. Keep this page open.',
-          'تعذّر تفعيل إشعار الخلفية. أبقِ هذه الصفحة مفتوحة.',
-        ),
+      guidance = l(
+        'Background alerts could not be turned on.',
+        'تعذّر تشغيل الإشعارات في الخلفية.',
       );
     } finally {
+      notificationRequest.current = false;
       setPushBusy(false);
     }
+    const foreground = await soundEnabled;
+    setAlert(
+      [
+        guidance,
+        foreground
+          ? l(
+              'Sound is on while this page is open.',
+              'الصوت شغّال طول ما الصفحة مفتوحة.',
+            )
+          : l(
+              'Keep this page open to see when your order is ready.',
+              'خلّي الصفحة مفتوحة عشان تعرف لما طلبك يجهز.',
+            ),
+      ]
+        .filter(Boolean)
+        .join(' '),
+    );
   }
 
   const messages = {
@@ -301,44 +367,18 @@ export function OrderTracking() {
                 >
                   ☕
                 </span>
-                {data.sound && (
+                {(data.sound || data.push) && (
                   <UIButton
-                    tone="secondary"
-                    disabled={sound}
-                    onClick={async () => {
-                      try {
-                        audio.current ??= new AudioContext();
-                        await audio.current.resume();
-                        setSound(audio.current.state === 'running');
-                      } catch {
-                        setAlert(
-                          l(
-                            'Sound is unavailable on this device.',
-                            'الصوت غير متاح على هذا الجهاز.',
-                          ),
-                        );
-                      }
-                    }}
+                    onClick={enableNotifications}
+                    loading={pushBusy}
+                    disabled={pushBusy || backgroundEnabled}
+                    aria-pressed={backgroundEnabled}
                   >
-                    {sound
-                      ? l('Sound enabled', 'الصوت مفعّل')
-                      : l(
-                          'Enable sound on this page',
-                          'فعّل الصوت في هذه الصفحة',
-                        )}
+                    {backgroundEnabled
+                      ? l('Background alerts on', 'إشعارات الخلفية شغّالة')
+                      : l("Notify me when it's ready", 'نبهني لما طلبي يجهز')}
                   </UIButton>
                 )}
-                {data.push && data.publicKey && supportsPush && (
-                  <UIButton onClick={enablePush} disabled={pushBusy}>
-                    {l('Enable background notification', 'فعّل إشعار الخلفية')}
-                  </UIButton>
-                )}
-                <p className="text-sm opacity-75">
-                  {l(
-                    'Keep this page open if background notifications are unavailable. On iPhone, push requires opening the site from the Home Screen.',
-                    'أبقِ الصفحة مفتوحة إذا تعذّرت إشعارات الخلفية. على آيفون، يلزم فتح الموقع من الشاشة الرئيسية لتلقّي الإشعارات.',
-                  )}
-                </p>
               </div>
             )}
           </>
