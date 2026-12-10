@@ -18,6 +18,26 @@ import {
 } from '@/features/orders/order-display';
 import { useMoney } from '@/i18n/use-money';
 import type { DashboardController } from '@/features/dashboard/hooks/use-dashboard';
+import {
+  preparationLabel,
+  preparationStatuses,
+  preparationTone,
+  type PreparationStatus,
+} from '../preparation';
+
+function PreparationBadge({
+  status,
+  arabic,
+}: {
+  status: PreparationStatus;
+  arabic: boolean;
+}) {
+  return (
+    <StatusBadge tone={preparationTone[status]} dot>
+      {preparationLabel(status, arabic)}
+    </StatusBadge>
+  );
+}
 
 export function OrdersTable({
   founder,
@@ -52,6 +72,7 @@ export function OrdersTable({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [branchId, setBranchId] = useState('all');
+  const [preparation, setPreparation] = useState('');
   const branches = useMemo(
     () =>
       Array.from(
@@ -93,6 +114,8 @@ export function OrdersTable({
       : visible.filter((o) => branchId === 'all' || o.branch_id === branchId);
     const q = search.trim().toLowerCase();
     return base.filter((o) => {
+      if (founder && preparation && o.preparation_status !== preparation)
+        return false;
       if (founder) {
         if (
           filter === 'active' &&
@@ -126,7 +149,16 @@ export function OrdersTable({
         return false;
       return true;
     });
-  }, [founder, branchOrders, branchId, visible, filter, statusTab, search]);
+  }, [
+    founder,
+    branchOrders,
+    branchId,
+    visible,
+    filter,
+    statusTab,
+    search,
+    preparation,
+  ]);
 
   const safePage = Math.min(
     page,
@@ -217,6 +249,7 @@ export function OrdersTable({
       )}
 
       <FilterBar
+        searchFilters={founder ? 3 : 2}
         pills={
           founder ? (
             <FilterPills
@@ -297,7 +330,6 @@ export function OrdersTable({
           ))}
         </Select>
         <Select
-          wrapperClassName="lg:w-56"
           value={filter}
           onChange={(e) => {
             setFilter(e.target.value);
@@ -317,6 +349,25 @@ export function OrdersTable({
             </>
           )}
         </Select>
+        {founder && (
+          <Select
+            value={preparation}
+            aria-label={label('حالة التحضير', 'Preparation status')}
+            onChange={(event) => {
+              setPreparation(event.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">
+              {label('كل حالات التحضير', 'All preparation statuses')}
+            </option>
+            {preparationStatuses.map((status) => (
+              <option key={status} value={status}>
+                {preparationLabel(status, isArabic)}
+              </option>
+            ))}
+          </Select>
+        )}
         <UIButton
           tone="secondary"
           leadingIcon="refresh"
@@ -370,6 +421,12 @@ export function OrdersTable({
               <StatusBadge tone={statusTone(o.status, o)} dot>
                 {tr(statusLabel(o.status, o))}
               </StatusBadge>
+              {founder && o.preparation_status && (
+                <PreparationBadge
+                  status={o.preparation_status}
+                  arabic={isArabic}
+                />
+              )}
             </div>
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -473,6 +530,23 @@ export function OrdersTable({
               </StatusBadge>
             ),
           },
+          ...(founder
+            ? [
+                {
+                  key: 'preparation',
+                  header: label('حالة التحضير', 'Preparation status'),
+                  cell: (o: any) =>
+                    o.preparation_status ? (
+                      <PreparationBadge
+                        status={o.preparation_status}
+                        arabic={isArabic}
+                      />
+                    ) : (
+                      '—'
+                    ),
+                },
+              ]
+            : []),
           {
             key: 'action',
             header: label('الإجراءات', 'Actions'),

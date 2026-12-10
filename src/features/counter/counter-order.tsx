@@ -15,15 +15,13 @@ export function CounterOrder() {
 
       <CounterProductOptions {...controller} />
       {controller.lastOrderId && (
-        <button
-          className="button outline"
-          onClick={() => controller.setReceiptOrderId(controller.lastOrderId)}
-        >
+        <button className="button outline" onClick={controller.openLastReceipt}>
           {isArabic ? 'إعادة طباعة آخر ريسيت' : 'Reprint last receipt'}
         </button>
       )}
       <CounterReceipt
         orderId={controller.receiptOrderId}
+        checkoutTracking={controller.checkoutTracking}
         onClose={() => controller.setReceiptOrderId(null)}
       />
     </section>

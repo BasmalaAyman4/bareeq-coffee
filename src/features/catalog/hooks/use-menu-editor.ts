@@ -2,10 +2,22 @@ import { useMenu } from '@/features/catalog/hooks/use-menu';
 import { uploadMenuImage } from '@/features/catalog/services/upload-menu-image';
 import { api } from '@/services/api';
 import { type Product } from '@/types/catalog';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+import {
+  useInventoryAccess,
+  useInventoryCommand,
+} from '@/features/inventory/hooks';
+import type { InventoryScope } from '@/features/inventory/types';
+import type {
+  BaseRecipe,
+  RecipeIngredient,
+} from '../components/product-recipe';
 
-export function useMenuEditor() {
+const baseTarget = { variant_id: '', modifier_id: '', fulfillment: 'all' };
+
+export function useMenuEditor(userId?: string) {
   const menu = useMenu(),
     client = useQueryClient();
   const [deleting, setDeleting] = useState<Product | null>(null);
@@ -18,6 +30,98 @@ export function useMenuEditor() {
     [page, setPage] = useState(1);
   const pageSize = 8;
   const products = menu.data?.products ?? [];
+  const access = useInventoryAccess(userId);
+  const organization = access.data?.[0];
+  const [branch, setRecipeBranch] = useState('');
+  const branchId =
+    organization?.branches.find((row) => row.id === branch)?.id ??
+    organization?.branches[0]?.id;
+  const scope =
+    organization && branchId && userId
+      ? { organization, branchId, userId }
+      : undefined;
+  const productCommand = useInventoryCommand(
+    scope ??
+      ({
+        userId: '',
+        branchId: '',
+        organization: { organization_id: '' },
+      } as InventoryScope),
+    'menu_product_save',
+  );
+  const [target, setRecipeTarget] = useState(baseTarget);
+  const targetKey = JSON.stringify(target);
+  const [recipeDrafts, setRecipeDrafts] = useState<
+    Record<
+      string,
+      {
+        id: string;
+        version: number;
+        target: typeof target;
+        ingredients: RecipeIngredient[];
+      }
+    >
+  >({});
+  const recipeDraft = recipeDrafts[targetKey];
+  const pendingRecipes = Object.values(recipeDrafts).filter(
+    (draft) => draft.id === edit?.id,
+  );
+  const [ingredientEditing, setIngredientEditing] = useState(false);
+  const recipeStatuses = useQuery({
+    queryKey: [
+      'inventory',
+      userId,
+      organization?.organization_id,
+      branchId,
+      'menu-recipe-status',
+    ],
+    enabled: !!scope,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('menu_recipes_read', {
+        p_org: organization!.organization_id,
+        p_branch: branchId,
+      });
+      if (error) throw error;
+      return data as Record<string, 'complete' | 'incomplete' | 'not_tracked'>;
+    },
+  });
+  const existing = !!edit && products.some((product) => product.id === edit.id);
+  const currentRecipe = useQuery({
+    queryKey: [
+      'inventory',
+      userId,
+      organization?.organization_id,
+      branchId,
+      'menu-recipe',
+      edit?.id,
+      targetKey,
+    ],
+    enabled: !!scope && existing,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('menu_recipes_read', {
+        p_org: organization!.organization_id,
+        p_branch: branchId,
+        p_product: edit.id,
+        p_variant: target.variant_id || null,
+        p_modifier: target.modifier_id || null,
+        p_fulfillment: target.fulfillment,
+      });
+      if (error) throw error;
+      return data as BaseRecipe;
+    },
+  });
+  const baseRecipe: BaseRecipe | undefined = existing
+    ? currentRecipe.data
+    : { version: 0, tracked: true, ingredients: [] };
+  const recipe =
+    baseRecipe && recipeDraft?.id === edit?.id && recipeDraft
+      ? { ...baseRecipe, tracked: true, ingredients: recipeDraft.ingredients }
+      : baseRecipe;
+  const recipeLoading =
+    access.isPending || (existing && currentRecipe.isPending);
+  const recipeError = access.error || currentRecipe.error;
+  const saveBlocked =
+    !scope || recipeLoading || !!recipeError || ingredientEditing;
   const filteredProducts = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     if (!query) return products;
@@ -38,21 +142,29 @@ export function useMenuEditor() {
     () => setPage((value) => Math.min(value, totalPages)),
     [totalPages],
   );
-  const blankProduct = () => ({
-    id: crypto.randomUUID(),
-    slug: '',
-    name: '',
-    name_ar: '',
-    category_id: menu.data?.categories[0]?.id ?? '',
-    description: '',
-    description_ar: '',
-    price_minor: 0,
-    available: true,
-    active: true,
-    image: '',
-    illustrative: false,
-  });
+  const blankProduct = () => {
+    setRecipeTarget(baseTarget);
+    setRecipeDrafts({});
+    setIngredientEditing(false);
+    return {
+      id: crypto.randomUUID(),
+      slug: '',
+      name: '',
+      name_ar: '',
+      category_id: menu.data?.categories[0]?.id ?? '',
+      description: '',
+      description_ar: '',
+      price_minor: 0,
+      available: false,
+      active: true,
+      image: '',
+      illustrative: false,
+    };
+  };
   const editProduct = (product: Product) => {
+    setRecipeDrafts({});
+    setRecipeTarget(baseTarget);
+    setIngredientEditing(false);
     setImageFile(null);
     setEdit(
       Object.fromEntries(
@@ -74,16 +186,42 @@ export function useMenuEditor() {
     );
   };
   async function save(record: any) {
-    if (busy || uploading || imageFile) return;
+    if (busy || uploading || imageFile || saveBlocked || !scope) return;
     setBusy(true);
     setError('');
     try {
-      await api('menu_save', { entity: 'products', record });
+      const saved = await productCommand.execute('menu.product.save', {
+        branch_id: scope.branchId,
+        product: record,
+        recipes: pendingRecipes
+          .filter((draft) => draft.version || draft.ingredients.length)
+          .map((draft) => ({
+            ...draft.target,
+            variant_id: draft.target.variant_id || null,
+            modifier_id: draft.target.modifier_id || null,
+            version: draft.version,
+            ingredients: draft.ingredients.map((row) => ({
+              item_id: row.item_id,
+              quantity: row.quantity,
+              ...(row.replaces_item_id
+                ? { replaces_item_id: row.replaces_item_id }
+                : {}),
+            })),
+          })),
+      });
+      if (!saved) return;
       await client.invalidateQueries({ queryKey: ['menu'] });
+      setRecipeDrafts({});
+      setRecipeTarget(baseTarget);
       setImageFile(null);
       setEdit(null);
     } catch (e) {
-      setError(String(e));
+      const message = (e as { message?: string })?.message;
+      setError(
+        message === 'RECIPE_INCOMPLETE'
+          ? 'Complete the recipe before making this product available, or save it as unavailable.'
+          : message || String(e),
+      );
     } finally {
       setBusy(false);
     }
@@ -157,6 +295,29 @@ export function useMenuEditor() {
     save,
     deleteProduct,
     uploadImage,
+    scope,
+    recipe,
+    recipeStatuses,
+    recipeLoading,
+    recipeError,
+    saveBlocked,
+    setRecipeBranch,
+    recipeBranchLocked: ingredientEditing || pendingRecipes.length > 0,
+    target,
+    targetKey,
+    setRecipeTarget,
+    ingredientEditing,
+    updateRecipe: (ingredients: RecipeIngredient[]) =>
+      setRecipeDrafts((previous) => ({
+        ...previous,
+        [targetKey]: {
+          id: edit.id,
+          target,
+          version: recipe?.version ?? 0,
+          ingredients,
+        },
+      })),
+    setIngredientEditing,
   };
 }
 export type Controller = ReturnType<typeof useMenuEditor>;

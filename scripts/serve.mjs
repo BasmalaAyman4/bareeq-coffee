@@ -9,6 +9,7 @@ const contentTypes = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
   '.png': 'image/png',
   '.webp': 'image/webp',
   '.jpg': 'image/jpeg',
@@ -28,7 +29,10 @@ export function startServer() {
       const pathname = decodeURIComponent(
         new URL(request.url, 'http://localhost').pathname,
       );
-      let file = path.resolve(root, '.' + pathname);
+      const route = /^\/track-order\/[a-f0-9]{64}\/?$/.test(pathname)
+        ? '/track-order/index.html'
+        : pathname;
+      let file = path.resolve(root, '.' + route);
       const relativePath = path.relative(root, file);
       if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
         response.writeHead(403).end('Forbidden');

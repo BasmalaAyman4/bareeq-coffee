@@ -20,10 +20,10 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title || 'Bareeq', {
       body: data.body || 'Open Bareeq for the latest orders.',
-      icon: '/assets/bareeq-logo.png',
-      badge: '/assets/bareeq-logo.png',
+      icon: orderUrl('/assets/bareeq-logo.png'),
+      badge: orderUrl('/assets/bareeq-logo.png'),
       tag: data.tag || 'bareeq',
-      data: { url: orderUrl(data.url) },
+      data: { url: orderUrl(data.url), tracking: data.tracking === true },
     }),
   );
 });
@@ -35,6 +35,10 @@ self.addEventListener('notificationclick', (event) => {
       .matchAll({ type: 'window', includeUncontrolled: true })
       .then(async (clients) => {
         for (const client of clients) {
+          if (event.notification.data?.tracking) {
+            if (client.url === url) return client.focus();
+            continue;
+          }
           if (client.url.startsWith(self.registration.scope)) {
             await client.navigate(url);
             return client.focus();

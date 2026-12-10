@@ -1,6 +1,7 @@
 import { PasswordForm } from '@/features/auth/password-form';
 import { MenuEditor } from '@/features/catalog/menu-editor';
 import { CounterOrder } from '@/features/counter/counter-order';
+import { ActiveOrders } from '@/features/orders/components/active-orders';
 import { OrdersTable } from '@/features/orders/components/orders-table';
 import { PaymentHistory } from '@/features/orders/components/payment-history';
 import { DailyReport } from '@/features/reports/daily-report';
@@ -29,6 +30,7 @@ export function DashboardContent({
           <CounterOrder />
         </div>
         {view === 'orders' && <OrdersTable {...controller} />}
+        {view === 'active-orders' && <ActiveOrders {...controller} />}
       </>
     );
   }
@@ -55,20 +57,20 @@ export function DashboardContent({
   }
 
   if (
-    ['recipes', 'counts', 'expenses', 'employees'].includes(view) &&
+    ['counts', 'expenses', 'employees'].includes(view) &&
     controller.identity.data?.user
   ) {
     return (
       <ManagementWorkspace
         key={view}
         userId={controller.identity.data.user}
-        module={view as 'recipes' | 'counts' | 'expenses' | 'employees'}
+        module={view as 'counts' | 'expenses' | 'employees'}
       />
     );
   }
 
   const inventoryViews = {
-    inventory_overview: 'overview',
+    inventory_overview: 'items',
     inventory: 'items',
     vendors: 'vendors',
     purchases: 'purchases',
@@ -82,12 +84,6 @@ export function DashboardContent({
         key={view}
         userId={controller.identity.data.user}
         section={inventoryViews[view as keyof typeof inventoryViews]}
-        onNavigate={(next) => {
-          if (next === 'items') controller.setView('inventory');
-          else if (next === 'overview')
-            controller.setView('inventory_overview');
-          else controller.setView(next);
-        }}
       />
     );
   }
@@ -97,8 +93,9 @@ export function DashboardContent({
       return <PasswordForm founder />;
     case 'reports':
       return <DailyReport />;
+    case 'recipes':
     case 'menu':
-      return <MenuEditor />;
+      return <MenuEditor userId={controller.identity.data?.user} />;
     case 'settings':
       return (
         <section className="grid gap-5">

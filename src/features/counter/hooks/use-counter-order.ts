@@ -13,6 +13,7 @@ import {
   type InventoryAvailability,
 } from '../inventory-availability';
 import { refreshOrderInventory } from '@/features/orders/hooks/use-orders';
+import type { ReceiptTracking } from '../receipt';
 export function useCounterOrder() {
   const menu = useMenu();
   const client = useQueryClient();
@@ -27,6 +28,10 @@ export function useCounterOrder() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [receiptOrderId, setReceiptOrderId] = useState<string | null>(null);
+  const [checkoutReceipt, setCheckoutReceipt] = useState<{
+    id: string;
+    tracking?: ReceiptTracking;
+  }>();
   const [lastOrderId, setLastOrderId] = useState<string | null>(null);
   const pendingSubmission = useRef<{
     signature: string;
@@ -337,6 +342,7 @@ export function useCounterOrder() {
         return;
       }
       setLines([]);
+      setCheckoutReceipt({ id: result.id, tracking: result.tracking });
       setLastOrderId(result.id);
       setReceiptOrderId(result.id);
       pendingSubmission.current = null;
@@ -397,6 +403,14 @@ export function useCounterOrder() {
   return {
     menu,
     receiptOrderId,
+    checkoutTracking:
+      checkoutReceipt?.id === receiptOrderId
+        ? checkoutReceipt?.tracking
+        : undefined,
+    openLastReceipt: () => {
+      setCheckoutReceipt(undefined);
+      setReceiptOrderId(lastOrderId);
+    },
     setReceiptOrderId,
     lastOrderId,
     category,

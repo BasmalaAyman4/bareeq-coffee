@@ -96,6 +96,26 @@ async function staff(req: Request, founder = false, allowReset = false) {
     changeRequired: identity.changeRequired,
   };
 }
+function validatePush(s: any) {
+  object(s, ['endpoint', 'expirationTime', 'keys'], ['endpoint', 'keys']);
+  const url = new URL(text(s.endpoint, 2048, 12));
+  if (
+    url.protocol !== 'https:' ||
+    url.port ||
+    url.username ||
+    url.password ||
+    ![
+      'fcm.googleapis.com',
+      'updates.push.services.mozilla.com',
+      'web.push.apple.com',
+    ].some((host) => url.hostname === host || url.hostname.endsWith('.' + host))
+  )
+    throw new Error('INVALID_PUSH_ENDPOINT');
+  object(s.keys, ['auth', 'p256dh'], ['auth', 'p256dh']);
+  text(s.keys.auth, 100, 16);
+  text(s.keys.p256dh, 200, 50);
+  return s;
+}
 async function readOrder(id: string, secret: string) {
   const order = await rpc('bareeq_order', {
     p_id: uuid(id),
@@ -168,12 +188,14 @@ Deno.serve(async (req) => {
     if (origins.length && origin && !origins.includes(origin))
       throw new Error('FORBIDDEN');
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0] ?? 'unknown';
-    if (!(await rpc('bareeq_rate', { p_key: await hash(ip), p_limit: 120 })))
-      return new Response(JSON.stringify({ error: 'RATE_LIMITED' }), {
-        status: 429,
-        headers,
-      });
+    const limit = async (key: string, count: number) => {
+      if (
+        !(await rpc('bareeq_rate', { p_key: await hash(key), p_limit: count }))
+      )
+        throw new Error('RATE_LIMITED');
+    };
     if (req.headers.get('content-type')?.startsWith('image/')) {
+      await limit(ip, 120);
       if (req.headers.get('x-bareeq-upload') === 'menu-image') {
         const actor = await staff(req, true);
         const image = await safeImage(req);
@@ -211,8 +233,91 @@ Deno.serve(async (req) => {
     }
     const raw = new TextDecoder().decode(bodyBytes);
     const body = JSON.parse(raw);
+    if (body.action === 'buzzer_track') await limit('buzzer:ip:' + ip, 1200);
+    else await limit(ip, 120);
     let result;
     switch (body.action) {
+      case 'buzzer_track':
+      case 'buzzer_subscribe': {
+        const subscribe = body.action === 'buzzer_subscribe';
+        object(
+          body,
+          ['action', 'token', 'subscription', 'language'],
+          subscribe ? ['token', 'subscription', 'language'] : ['token'],
+        );
+        if (
+          typeof body.token !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(body.token)
+        )
+          throw new Error('NOT_FOUND');
+        await limit(
+          'buzzer:' + body.action + ':' + body.token,
+          subscribe ? 12 : 45,
+        );
+        if (subscribe && !['ar', 'en'].includes(body.language))
+          throw new Error('INVALID_LANGUAGE');
+        result = await rpc('bareeq_buzzer_public', {
+          p_token: body.token,
+          p_subscription: subscribe ? validatePush(body.subscription) : null,
+          p_language: subscribe ? body.language : 'en',
+        });
+        if (!result) throw new Error('NOT_FOUND');
+        if (!subscribe && result.push && result.status === 'preparing') {
+          const runtime = await rpc('bareeq_runtime', {}).catch(() => null);
+          result.publicKey = runtime?.vapid_private ? runtime.vapid_public : '';
+        }
+        break;
+      }
+      case 'buzzer_receipt':
+      case 'buzzer_details':
+      case 'buzzer_transition': {
+        const transition = body.action === 'buzzer_transition';
+        object(
+          body,
+          ['action', 'order_id', 'next'],
+          transition ? ['order_id', 'next'] : ['order_id'],
+        );
+        const actor = await staff(req);
+        if (transition && !['ready', 'collected'].includes(body.next))
+          throw new Error('INVALID_TRANSITION');
+        result = await rpc('bareeq_buzzer_staff', {
+          p_order: uuid(body.order_id),
+          p_user: actor.user,
+          p_session: actor.session,
+          p_next: transition
+            ? body.next
+            : body.action === 'buzzer_details'
+              ? 'details'
+              : null,
+        });
+        if (transition && result.changed && body.next === 'ready')
+          dispatchNotifications();
+        break;
+      }
+      case 'buzzer_queue': {
+        object(body, ['action']);
+        const actor = await staff(req);
+        result = await rpc('bareeq_buzzer_queue', {
+          p_user: actor.user,
+          p_session: actor.session,
+        });
+        break;
+      }
+      case 'buzzer_settings': {
+        object(
+          body,
+          ['action', 'organization_id', 'settings'],
+          ['organization_id'],
+        );
+        const actor = await staff(req, true);
+        result = await rpc('bareeq_buzzer_settings', {
+          p_user: actor.user,
+          p_session: actor.session,
+          p_org: uuid(body.organization_id),
+          p_settings: body.settings ?? null,
+        });
+        break;
+      }
       case 'push_config': {
         object(body, ['action']);
         await staff(req);
@@ -242,6 +347,16 @@ Deno.serve(async (req) => {
           p_user: actor?.user ?? null,
           p_session: actor?.session ?? null,
         });
+        if (actor && result.id) {
+          // The order has committed. Receipt failure must never look like a
+          // failed payment or encourage another checkout.
+          result.tracking = await rpc('bareeq_buzzer_staff', {
+            p_order: result.id,
+            p_user: actor.user,
+            p_session: actor.session,
+            p_next: 'checkout_receipt',
+          }).catch(() => ({ state: 'unavailable' }));
+        }
         if (p.source === 'web' && result.status === 'new')
           dispatchNotifications();
         break;
@@ -485,21 +600,7 @@ Deno.serve(async (req) => {
       case 'subscribe': {
         object(body, ['action', 'subscription'], ['subscription']);
         const a = await staff(req);
-        const s = body.subscription;
-        object(s, ['endpoint', 'expirationTime', 'keys'], ['endpoint', 'keys']);
-        const u = new URL(s.endpoint);
-        if (
-          u.protocol !== 'https:' ||
-          ![
-            'fcm.googleapis.com',
-            'updates.push.services.mozilla.com',
-            'web.push.apple.com',
-          ].some((h) => u.hostname === h || u.hostname.endsWith('.' + h))
-        )
-          throw new Error('INVALID_PUSH_ENDPOINT');
-        object(s.keys, ['auth', 'p256dh'], ['auth', 'p256dh']);
-        text(s.keys.auth, 100, 16);
-        text(s.keys.p256dh, 200, 50);
+        const s = validatePush(body.subscription);
         const { error } = await db
           .from('push_subscriptions')
           .upsert(
@@ -528,7 +629,15 @@ Deno.serve(async (req) => {
       },
       {
         status:
-          safe === 'UNAUTHENTICATED' ? 401 : safe === 'FORBIDDEN' ? 403 : 400,
+          safe === 'UNAUTHENTICATED'
+            ? 401
+            : safe === 'FORBIDDEN'
+              ? 403
+              : safe === 'NOT_FOUND'
+                ? 404
+                : safe === 'RATE_LIMITED'
+                  ? 429
+                  : 400,
         headers,
       },
     );

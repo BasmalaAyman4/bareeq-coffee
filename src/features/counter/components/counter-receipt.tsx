@@ -2,15 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { Dialog } from '@/components/ui/modal';
 import { supabase } from '@/lib/supabase';
 import { useI18n } from '@/i18n/i18n-provider';
-import { receiptHtml, RECEIPT_SITE, type ReceiptOrder } from '../receipt';
+import {
+  renderCounterReceipt,
+  type ReceiptOrder,
+  type ReceiptTracking,
+} from '../receipt';
+import { api } from '@/services/api';
 
 const RECEIPT_WIDTH_MM = 80;
 
 export function CounterReceipt({
   orderId,
+  checkoutTracking,
   onClose,
 }: {
   orderId: string | null;
+  checkoutTracking?: ReceiptTracking;
   onClose: () => void;
 }) {
   const { isArabic } = useI18n();
@@ -27,46 +34,51 @@ export function CounterReceipt({
     setReady(false);
     void (async () => {
       try {
-        const result = await supabase
-          .from('orders')
-          .select('*,order_items(*,order_item_modifiers(*)),payments(*)')
-          .eq('id', orderId)
-          .single();
+        const [result, tracking] = await Promise.all([
+          supabase
+            .from('orders')
+            .select(
+              '*,order_items(*,order_item_modifiers(*)),payments(*),branches(name)',
+            )
+            .eq('id', orderId)
+            .single(),
+          retry === 0 && checkoutTracking?.state === 'ready'
+            ? checkoutTracking
+            : api<ReceiptTracking>('buzzer_receipt', { order_id: orderId }),
+        ]);
         if (result.error) throw result.error;
         const { toDataURL } = await import('qrcode/lib/browser.js');
-        const qr = await toDataURL(RECEIPT_SITE, {
-          width: 320,
-          margin: 4,
-          errorCorrectionLevel: 'M',
-        });
         // Fixed receipt operator requested by the cafe owner.
         const logo = new URL(
           `${location.pathname.startsWith('/bareeq-coffee') ? '/bareeq-coffee' : ''}/assets/bareeq-logo.png`,
           location.origin,
         ).href;
-        if (!cancelled)
-          setHtml(
-            receiptHtml(
-              result.data as ReceiptOrder,
-              RECEIPT_WIDTH_MM,
-              logo,
-              qr,
-              'Karim GAMAL',
-            ),
-          );
-      } catch {
+        const markup = await renderCounterReceipt(
+          result.data as ReceiptOrder,
+          logo,
+          isArabic,
+          tracking,
+          toDataURL,
+        );
+        if (!cancelled) setHtml(markup);
+      } catch (failure) {
         if (!cancelled)
           setError(
-            isArabic
-              ? 'الطلب محفوظ. تعذّر تحميل الريسيت؛ أعيدي المحاولة بدون إنشاء طلب جديد.'
-              : 'Order saved. Receipt could not load. Retry without creating another order.',
+            failure instanceof Error &&
+              failure.message === 'TRACKING_RECEIPT_UNAVAILABLE'
+              ? isArabic
+                ? 'تم حفظ الطلب، لكن رابط المتابعة غير متاح. أعد محاولة تحميل الإيصال دون تحصيل الدفع مرة أخرى.'
+                : 'Order saved, but its tracking link is unavailable. Retry the receipt without collecting payment again.'
+              : isArabic
+                ? 'الطلب محفوظ. تعذّر تحميل الريسيت؛ أعيدي المحاولة بدون إنشاء طلب جديد.'
+                : 'Order saved. Receipt could not load. Retry without creating another order.',
           );
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [orderId, retry, isArabic]);
+  }, [orderId, retry, isArabic, checkoutTracking]);
   const print = () => {
     frame.current?.contentWindow?.focus();
     frame.current?.contentWindow?.print();

@@ -23,6 +23,7 @@ import {
   fromMinor,
   toMinor,
   formatQuantity,
+  formatInventoryQuantity,
   purchaseAmountPreview,
   purchaseLinePreview,
 } from './format';
@@ -376,9 +377,20 @@ export function PurchaseForm({
               >
                 <TextInput
                   type="number"
-                  numeric={key === 'quantity'
-                    ? { kind: 'quantity', baseUnit: line.item.base_unit, factor: line.item.base_factor }
-                    : { kind: 'money', currency, allowZero: true, fractionalMinor: true }}
+                  numeric={
+                    key === 'quantity'
+                      ? {
+                          kind: 'quantity',
+                          baseUnit: line.item.base_unit,
+                          factor: line.item.base_factor,
+                        }
+                      : {
+                          kind: 'money',
+                          currency,
+                          allowZero: true,
+                          fractionalMinor: true,
+                        }
+                  }
                   required={key === 'quantity' || key === 'price'}
                   value={line[key]}
                   onChange={(e) => update(index, key, e.target.value)}
@@ -447,7 +459,12 @@ export function PurchaseForm({
           <TextInput
             name="extra"
             type="number"
-            numeric={{ kind: 'money', currency, allowZero: true, fractionalMinor: true }}
+            numeric={{
+              kind: 'money',
+              currency,
+              allowZero: true,
+              fractionalMinor: true,
+            }}
             suffix={currency}
             value={extra}
             onChange={(e) => setExtra(e.target.value)}
@@ -548,7 +565,9 @@ export function PurchaseDetails({
         <ReturnForm
           scope={scope}
           receipt={returned}
-          purchaseLine={query.data.items.find((line) => line.id === returned.purchase_item_id)}
+          purchaseLine={query.data.items.find(
+            (line) => line.id === returned.purchase_item_id,
+          )}
           onDone={() => setReturned(null)}
         />
       </div>
@@ -580,6 +599,11 @@ export function PurchaseDetails({
   }
 
   const canReceive = ['ordered', 'partially_received'].includes(po.status);
+  const currency = scope.organization.currency;
+  const stock = (quantity: number, unit: string) =>
+    formatInventoryQuantity(quantity, unit, language);
+  const money = (value: string | number) =>
+    displayMoney(value, currency, language);
 
   return (
     <div className="grid gap-5">
@@ -588,7 +612,7 @@ export function PurchaseDetails({
         <div>
           <div className="flex items-center gap-2.5">
             <h3 className="!m-0 text-lg font-extrabold text-[#4B1519]">
-              {label('استلام مشتريات —', 'Purchase Order')} #{po.number}
+              {label('عملية شراء', 'Purchase')} <bdi>#{po.number}</bdi>
             </h3>
             <StatusBadge tone={statusBadgeTone(po.status)} dot>
               {statusLabel(po.status, isArabic)}
@@ -643,165 +667,266 @@ export function PurchaseDetails({
         </div>
       </div>
 
-      {/* Main Split: Items table + Receiving Summary */}
-      <form
-        onSubmit={receive}
-        className="grid items-start gap-5 lg:grid-cols-12"
-      >
-        <div className="lg:col-span-8">
-          <DataTable<PurchaseLine>
-            rows={po.items}
-            columns={[
-              {
-                key: 'item',
-                header: label('الصنف', 'Item'),
-                cell: (line) => (
-                  <div>
-                    <strong className="block text-[#211613]">
-                      {line.item_name}
-                    </strong>
-                    <span className="text-xs text-[#7A6E68]">
-                      {displayMoney(
-                        line.landed_total_minor,
-                        scope.organization.currency,
-                        language,
-                      )}
-                    </span>
-                  </div>
-                ),
-              },
-              {
-                key: 'ordered',
-                header: label('الكمية المطلوبة', 'Ordered'),
-                align: 'center',
-                cell: (line) => formatQuantity(line.ordered_quantity, language),
-              },
-              {
-                key: 'received',
-                header: label('الكمية المستلمة', 'Received'),
-                align: 'center',
-                cell: (line) =>
-                  formatQuantity(line.received_quantity, language),
-              },
-              {
-                key: 'now',
-                header: label('الكمية المستلمة الآن', 'Receive Now'),
-                cell: (line) => {
-                  const remaining = Number(
-                    decimalDifference(
-                      line.ordered_quantity,
-                      line.received_quantity,
-                    ),
-                  );
-                  if (!canReceive || remaining <= 0) {
-                    return (
-                      <StatusBadge tone="success" icon="check">
-                        {label('مكتمل', 'Complete')}
-                      </StatusBadge>
-                    );
-                  }
-                  return (
-                    <TextInput
-                      type="number"
-                      numeric={{ kind: 'quantity', baseUnit: line.base_unit, factor: line.base_factor, allowZero: true }}
-                      max={remaining}
-                      placeholder="0"
-                      className="!h-9 !w-28"
-                      value={quantities[line.item_id] || ''}
-                      onChange={(e) =>
-                        setQuantities((old) => ({
-                          ...old,
-                          [line.item_id]: e.target.value,
-                        }))
-                      }
-                    />
-                  );
+      <div className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+        {[
+          [
+            label('الفرع', 'Branch'),
+            scope.organization.branches.find(
+              (branch) => branch.id === scope.branchId,
+            )?.name,
+          ],
+          [
+            label('تاريخ الشراء', 'Purchase date'),
+            new Intl.DateTimeFormat(language, {
+              dateStyle: 'medium',
+              numberingSystem: 'latn',
+              timeZone: 'UTC',
+            }).format(new Date(po.purchase_date)),
+          ],
+          [
+            label('جهة الاتصال', 'Supplier contact'),
+            [po.vendor_contact, po.vendor_phone].filter(Boolean).join(' · '),
+          ],
+          [label('الموظف', 'Recorded by'), po.recorded_by],
+          [label('ملاحظات', 'Notes'), po.notes],
+          [
+            label('مصاريف إضافية', 'Additional expenses'),
+            Number(po.additional_cost_minor) > 0
+              ? money(po.additional_cost_minor!)
+              : null,
+          ],
+        ].map(
+          ([caption, value]) =>
+            value && (
+              <div key={caption}>
+                <small className="block text-[#7A6E68]">{caption}</small>
+                <bdi>{value}</bdi>
+              </div>
+            ),
+        )}
+      </div>
+      {!canReceive && (
+        <DataTable<PurchaseLine>
+          rows={po.items}
+          columns={[
+            {
+              key: 'item',
+              header: label('الصنف', 'Item'),
+              cell: (line) => line.item_name,
+            },
+            {
+              key: 'package',
+              header: label('عبوة الشراء', 'Purchase package'),
+              cell: (line) => (
+                <>
+                  {line.purchase_label}
+                  <small className="block">
+                    <bdi>{stock(Number(line.base_factor), line.base_unit)}</bdi>
+                  </small>
+                </>
+              ),
+            },
+            {
+              key: 'quantity',
+              header: label('عدد العبوات', 'Package count'),
+              cell: (line) => (
+                <bdi>{formatQuantity(line.ordered_quantity, language, 6)}</bdi>
+              ),
+            },
+            {
+              key: 'received',
+              header: label(
+                'إجمالي الكمية المستلمة',
+                'Total received quantity',
+              ),
+              cell: (line) => (
+                <bdi>
+                  {stock(
+                    Number(line.received_quantity) * Number(line.base_factor),
+                    line.base_unit,
+                  )}
+                </bdi>
+              ),
+            },
+            {
+              key: 'price',
+              header: label('سعر العبوة', 'Package price'),
+              cell: (line) => <bdi>{money(line.unit_cost_minor)}</bdi>,
+            },
+            {
+              key: 'total',
+              header: label('إجمالي الصنف', 'Item total'),
+              cell: (line) => <bdi>{money(line.landed_total_minor)}</bdi>,
+            },
+          ]}
+        />
+      )}
+      {canReceive && (
+        <form
+          onSubmit={receive}
+          className="grid items-start gap-5 lg:grid-cols-12"
+        >
+          <div className="lg:col-span-8">
+            <DataTable<PurchaseLine>
+              rows={po.items}
+              columns={[
+                {
+                  key: 'item',
+                  header: label('الصنف', 'Item'),
+                  cell: (line) => (
+                    <div>
+                      <strong className="block text-[#211613]">
+                        {line.item_name}
+                      </strong>
+                      <span className="text-xs text-[#7A6E68]">
+                        {displayMoney(
+                          line.landed_total_minor,
+                          scope.organization.currency,
+                          language,
+                        )}
+                      </span>
+                    </div>
+                  ),
                 },
-              },
-              {
-                key: 'unit',
-                header: label('الوحدة', 'Unit'),
-                cell: (line) => (
-                  <span className="text-xs font-medium text-[#6D5F59]">
-                    {line.purchase_label}
-                  </span>
-                ),
-              },
-            ]}
-          />
+                {
+                  key: 'ordered',
+                  header: label('الكمية المطلوبة', 'Ordered'),
+                  align: 'center',
+                  cell: (line) =>
+                    formatQuantity(line.ordered_quantity, language),
+                },
+                {
+                  key: 'received',
+                  header: label('الكمية المستلمة', 'Received'),
+                  align: 'center',
+                  cell: (line) =>
+                    formatQuantity(line.received_quantity, language),
+                },
+                {
+                  key: 'now',
+                  header: label('الكمية المستلمة الآن', 'Receive Now'),
+                  cell: (line) => {
+                    const remaining = Number(
+                      decimalDifference(
+                        line.ordered_quantity,
+                        line.received_quantity,
+                      ),
+                    );
+                    if (!canReceive || remaining <= 0) {
+                      return (
+                        <StatusBadge tone="success" icon="check">
+                          {label('مكتمل', 'Complete')}
+                        </StatusBadge>
+                      );
+                    }
+                    return (
+                      <TextInput
+                        type="number"
+                        numeric={{
+                          kind: 'quantity',
+                          baseUnit: line.base_unit,
+                          factor: line.base_factor,
+                          allowZero: true,
+                        }}
+                        max={remaining}
+                        placeholder="0"
+                        className="!h-9 !w-28"
+                        value={quantities[line.item_id] || ''}
+                        onChange={(e) =>
+                          setQuantities((old) => ({
+                            ...old,
+                            [line.item_id]: e.target.value,
+                          }))
+                        }
+                      />
+                    );
+                  },
+                },
+                {
+                  key: 'unit',
+                  header: label('الوحدة', 'Unit'),
+                  cell: (line) => (
+                    <span className="text-xs font-medium text-[#6D5F59]">
+                      {line.purchase_label}
+                    </span>
+                  ),
+                },
+              ]}
+            />
+            {canReceive && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-[#EFE9E3] bg-[#FAF7F4] px-4 py-3">
+                <Checkbox
+                  required
+                  label={label(
+                    'أؤكد أن هذه الكميات وصلت بالفعل وسيتم تحديث المخزون تلقائيًا.',
+                    'I confirm these quantities arrived and stock will update automatically.',
+                  )}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Summary Card matching المشتريات.png */}
+          <SectionCard
+            title={label('ملخص الاستلام', 'Receiving Summary')}
+            className="lg:col-span-4 bg-[#FAF7F4]"
+            bodyClassName="grid gap-4"
+          >
+            <div className="flex items-center gap-4">
+              <ProgressRing percent={receivePct} />
+              <dl className="!m-0 grid flex-1 gap-1.5 text-xs">
+                <div className="flex justify-between">
+                  <dt className="text-[#7A6E68]">
+                    {label('إجمالي الأصناف', 'Total items')}
+                  </dt>
+                  <dd className="!m-0 font-bold">{po.items.length}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-[#7A6E68]">
+                    {label('الكمية المطلوبة', 'Ordered qty')}
+                  </dt>
+                  <dd className="!m-0 font-bold">
+                    {formatQuantity(totalOrdered, language)}
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-[#7A6E68]">
+                    {label('الكمية المستلمة', 'Received qty')}
+                  </dt>
+                  <dd className="!m-0 font-bold text-[#1B6E3E]">
+                    {formatQuantity(totalReceived, language)}
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-[#7A6E68]">
+                    {label('المتبقي للاستلام', 'Remaining')}
+                  </dt>
+                  <dd className="!m-0 font-bold text-[#9A6012]">
+                    {formatQuantity(totalRemaining, language)}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </SectionCard>
           {canReceive && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-[#EFE9E3] bg-[#FAF7F4] px-4 py-3">
-              <Checkbox
-                required
-                label={label(
-                  'أؤكد أن هذه الكميات وصلت بالفعل وسيتم تحديث المخزون تلقائيًا.',
-                  'I confirm these quantities arrived and stock will update automatically.',
-                )}
-              />
+            <div className="inventory-form-actions flex justify-end lg:col-span-12">
+              <UIButton
+                type="submit"
+                tone="primary"
+                leadingIcon="check"
+                loading={command.isPending}
+                disabled={
+                  command.isPending ||
+                  !Object.values(quantities).some((v) => Number(v) > 0)
+                }
+                className="w-full sm:w-auto"
+              >
+                {label('تأكيد الاستلام', 'Confirm Receiving')}
+              </UIButton>
             </div>
           )}
-        </div>
-
-        {/* Summary Card matching المشتريات.png */}
-        <SectionCard
-          title={label('ملخص الاستلام', 'Receiving Summary')}
-          className="lg:col-span-4 bg-[#FAF7F4]"
-          bodyClassName="grid gap-4"
-        >
-          <div className="flex items-center gap-4">
-            <ProgressRing percent={receivePct} />
-            <dl className="!m-0 grid flex-1 gap-1.5 text-xs">
-              <div className="flex justify-between">
-                <dt className="text-[#7A6E68]">
-                  {label('إجمالي الأصناف', 'Total items')}
-                </dt>
-                <dd className="!m-0 font-bold">{po.items.length}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-[#7A6E68]">
-                  {label('الكمية المطلوبة', 'Ordered qty')}
-                </dt>
-                <dd className="!m-0 font-bold">
-                  {formatQuantity(totalOrdered, language)}
-                </dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-[#7A6E68]">
-                  {label('الكمية المستلمة', 'Received qty')}
-                </dt>
-                <dd className="!m-0 font-bold text-[#1B6E3E]">
-                  {formatQuantity(totalReceived, language)}
-                </dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-[#7A6E68]">
-                  {label('المتبقي للاستلام', 'Remaining')}
-                </dt>
-                <dd className="!m-0 font-bold text-[#9A6012]">
-                  {formatQuantity(totalRemaining, language)}
-                </dd>
-              </div>
-            </dl>
-          </div>
-        </SectionCard>
-        {canReceive && (
-          <div className="inventory-form-actions flex justify-end lg:col-span-12">
-            <UIButton
-              type="submit"
-              tone="primary"
-              leadingIcon="check"
-              loading={command.isPending}
-              disabled={
-                command.isPending ||
-                !Object.values(quantities).some((v) => Number(v) > 0)
-              }
-              className="w-full sm:w-auto"
-            >
-              {label('تأكيد الاستلام', 'Confirm Receiving')}
-            </UIButton>
-          </div>
-        )}
-      </form>
+        </form>
+      )}
 
       <InventoryError error={command.error} />
       {message && (
@@ -911,7 +1036,11 @@ function ReturnForm({
         <TextInput
           name="quantity"
           type="number"
-          numeric={{ kind: 'quantity', baseUnit: purchaseLine?.base_unit, factor: purchaseLine?.base_factor }}
+          numeric={{
+            kind: 'quantity',
+            baseUnit: purchaseLine?.base_unit,
+            factor: purchaseLine?.base_factor,
+          }}
           max={decimalDifference(receipt.quantity, receipt.returned_quantity)}
           required
         />

@@ -75,6 +75,12 @@ export type Purchase = {
   status: string;
   total_minor: Decimal;
   reference: string;
+  purchase_date: string;
+  notes?: string;
+  vendor_contact?: string;
+  vendor_phone?: string;
+  recorded_by?: string | null;
+  additional_cost_minor?: Decimal;
   created_at: string;
   items: PurchaseLine[];
 };

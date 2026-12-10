@@ -1,0 +1,16 @@
+{
+  "name": "Bareeq Order Tracking",
+  "short_name": "Bareeq",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8f3ea",
+  "theme_color": "#741f28",
+  "icons": [
+    {
+      "src": "/assets/bareeq-logo.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

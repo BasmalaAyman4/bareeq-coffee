@@ -12,6 +12,7 @@ import {
   NoticeBanner,
 } from '@/components/ui/feedback';
 import { StatusBadge } from '@/components/ui/status-badge';
+import { BuzzerSettings } from '@/features/orders/components/buzzer-settings';
 import type {
   OrganizationSettings as Settings,
   OrganizationMembership,
@@ -80,12 +81,15 @@ export function OrganizationSettings({ userId }: { userId: string }) {
         </NoticeBanner>
       )}
       {query.data.map((settings) => (
-        <OrganizationForm
-          key={`${settings.organization_id}:${settings.version}`}
-          settings={settings}
-          userId={userId}
-          onSaved={() => setSaved(true)}
-        />
+        <div className="grid gap-4" key={settings.organization_id}>
+          <OrganizationForm
+            key={settings.version}
+            settings={settings}
+            userId={userId}
+            onSaved={() => setSaved(true)}
+          />
+          <BuzzerSettings organizationId={settings.organization_id} />
+        </div>
       ))}
     </div>
   );

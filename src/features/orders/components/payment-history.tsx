@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useI18n, useCopy } from '@/i18n/i18n-provider';
 import { useMoney } from '@/i18n/use-money';
 import { PageHeader } from '@/components/ui/page-header';
-import { SectionCard } from '@/components/ui/section-card';
+import { FilterBar } from '@/components/ui/filter-bar';
 import { SearchInput } from '@/components/ui/search-input';
 import { Select } from '@/components/ui/select';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -65,130 +65,132 @@ export function PaymentHistory({
           'Historical records and actual collection status',
         )}
       />
-      <SectionCard>
-        <div className="flex flex-wrap gap-3">
-          <SearchInput
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-            onClear={() => {
-              setSearch('');
-              setPage(1);
-            }}
-            placeholder={label('بحث', 'Search')}
-          />
-          <Select
-            value={method}
-            onChange={(e) => {
-              setMethod(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="all">{label('الكل', 'All methods')}</option>
-            <option value="cash">{label('نقدي', 'Cash')}</option>
-            <option value="instapay">InstaPay</option>
-            <option value="card">{label('بطاقة', 'Card')}</option>
-          </Select>
-          <Select
-            value={branch}
-            onChange={(e) => {
-              setBranch(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="all">{label('كل الفروع', 'All branches')}</option>
-            {branches.map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </Select>
-          <Select
-            value={collection}
-            onChange={(e) => {
-              setCollection(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="all">
-              {label('كل حالات التحصيل', 'All collection states')}
-            </option>
-            <option value="collected">{label('محصل', 'Collected')}</option>
-            <option value="uncollected">
-              {label('غير محصل', 'Uncollected')}
-            </option>
-          </Select>
-        </div>
-        <DataTable
-          rows={rows.slice((current - 1) * 10, current * 10)}
-          empty={
-            orders.isPending
-              ? label('جاري التحميل', 'Loading')
-              : label('لا توجد مدفوعات', 'No payments')
-          }
-          columns={[
-            {
-              key: 'order',
-              header: label('الطلب', 'Order'),
-              cell: (o: any) => '#' + o.number,
-            },
-            {
-              key: 'method',
-              header: label('الطريقة', 'Method'),
-              cell: (o: any) =>
-                o.payment_method === 'instapay'
-                  ? 'InstaPay'
-                  : o.payment_method === 'cash'
-                    ? label('نقدي', 'Cash')
-                    : label('بطاقة', 'Card'),
-            },
-            {
-              key: 'amount',
-              header: label('قيمة الطلب', 'Order amount'),
-              cell: (o: any) => money(o.total_minor, o.currency),
-            },
-            {
-              key: 'collected',
-              header: label('المبلغ المحصل', 'Collected amount'),
-              cell: (o: any) =>
-                money(
-                  collected(o) ? (paymentRecord(o)?.amount_minor ?? 0) : 0,
-                  o.currency,
-                ),
-            },
-            {
-              key: 'order_status',
-              header: label('حالة الطلب', 'Order status'),
-              cell: (o: any) => (
-                <StatusBadge tone={statusTone(o.status, o)}>
-                  {tr(statusLabel(o.status, o))}
-                </StatusBadge>
-              ),
-            },
-            {
-              key: 'status',
-              header: label('حالة التحصيل', 'Collection status'),
-              cell: (o: any) => (
-                <StatusBadge tone={collected(o) ? 'success' : 'neutral'}>
-                  {collected(o)
-                    ? label('محصل', 'Collected')
-                    : label('غير محصل', 'Uncollected')}
-                </StatusBadge>
-              ),
-            },
-          ]}
-          footer={
-            <TablePagination
-              page={current}
-              total={rows.length}
-              pageSize={10}
-              onPage={setPage}
-            />
-          }
+      <FilterBar searchFilters={3} className="!mb-0">
+        <SearchInput
+          aria-label={label('البحث في المدفوعات', 'Search payments')}
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
+          onClear={() => {
+            setSearch('');
+            setPage(1);
+          }}
+          placeholder={label('بحث', 'Search')}
         />
-      </SectionCard>
+        <Select
+          aria-label={label('طريقة الدفع', 'Payment method')}
+          value={method}
+          onChange={(e) => {
+            setMethod(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="all">{label('الكل', 'All methods')}</option>
+          <option value="cash">{label('نقدي', 'Cash')}</option>
+          <option value="instapay">InstaPay</option>
+          <option value="card">{label('بطاقة', 'Card')}</option>
+        </Select>
+        <Select
+          aria-label={label('الفرع', 'Branch')}
+          value={branch}
+          onChange={(e) => {
+            setBranch(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="all">{label('كل الفروع', 'All branches')}</option>
+          {branches.map(([id, name]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label={label('حالة التحصيل', 'Collection status')}
+          value={collection}
+          onChange={(e) => {
+            setCollection(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="all">
+            {label('كل حالات التحصيل', 'All collection states')}
+          </option>
+          <option value="collected">{label('محصل', 'Collected')}</option>
+          <option value="uncollected">
+            {label('غير محصل', 'Uncollected')}
+          </option>
+        </Select>
+      </FilterBar>
+      <DataTable
+        rows={rows.slice((current - 1) * 10, current * 10)}
+        empty={
+          orders.isPending
+            ? label('جاري التحميل', 'Loading')
+            : label('لا توجد مدفوعات', 'No payments')
+        }
+        columns={[
+          {
+            key: 'order',
+            header: label('الطلب', 'Order'),
+            cell: (o: any) => '#' + o.number,
+          },
+          {
+            key: 'method',
+            header: label('الطريقة', 'Method'),
+            cell: (o: any) =>
+              o.payment_method === 'instapay'
+                ? 'InstaPay'
+                : o.payment_method === 'cash'
+                  ? label('نقدي', 'Cash')
+                  : label('بطاقة', 'Card'),
+          },
+          {
+            key: 'amount',
+            header: label('قيمة الطلب', 'Order amount'),
+            cell: (o: any) => money(o.total_minor, o.currency),
+          },
+          {
+            key: 'collected',
+            header: label('المبلغ المحصل', 'Collected amount'),
+            cell: (o: any) =>
+              money(
+                collected(o) ? (paymentRecord(o)?.amount_minor ?? 0) : 0,
+                o.currency,
+              ),
+          },
+          {
+            key: 'order_status',
+            header: label('حالة الطلب', 'Order status'),
+            cell: (o: any) => (
+              <StatusBadge tone={statusTone(o.status, o)}>
+                {tr(statusLabel(o.status, o))}
+              </StatusBadge>
+            ),
+          },
+          {
+            key: 'status',
+            header: label('حالة التحصيل', 'Collection status'),
+            cell: (o: any) => (
+              <StatusBadge tone={collected(o) ? 'success' : 'neutral'}>
+                {collected(o)
+                  ? label('محصل', 'Collected')
+                  : label('غير محصل', 'Uncollected')}
+              </StatusBadge>
+            ),
+          },
+        ]}
+        footer={
+          <TablePagination
+            page={current}
+            total={rows.length}
+            pageSize={10}
+            onPage={setPage}
+          />
+        }
+      />
     </div>
   );
 }

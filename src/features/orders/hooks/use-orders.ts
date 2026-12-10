@@ -60,6 +60,7 @@ export function useOrders(allowed: boolean, userId: string | undefined) {
         { event: '*', schema: 'public', table: 'orders' },
         () => {
           void refreshOrderInventory(client);
+          void client.invalidateQueries({ queryKey: ['buzzer-queue'] });
         },
       )
       .subscribe((s) => {
@@ -68,7 +69,10 @@ export function useOrders(allowed: boolean, userId: string | undefined) {
             ? 'Live updates connected'
             : 'Reconnecting · queue checked every 15 seconds',
         );
-        if (s === 'SUBSCRIBED') void refreshOrderInventory(client);
+        if (s === 'SUBSCRIBED') {
+          void refreshOrderInventory(client);
+          void client.invalidateQueries({ queryKey: ['buzzer-queue'] });
+        }
       });
     return () => {
       supabase.removeChannel(channel);

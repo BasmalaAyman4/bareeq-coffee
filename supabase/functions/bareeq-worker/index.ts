@@ -38,11 +38,45 @@ Deno.serve(async (req) => {
         );
       deleted++;
     }
+    if (body.mode !== 'notifications') {
+      const cleanup = await db.rpc('bareeq_buzzer_cleanup');
+      if (cleanup.error && cleanup.error.code !== 'PGRST202')
+        console.error('Order tracking cleanup failed.');
+    }
     if (runtime.vapid_public && runtime.vapid_private) {
       webpush.setVapidDetails(
         runtime.vapid_subject,
         runtime.vapid_public,
         runtime.vapid_private,
+      );
+      const buzzer = await db.rpc('bareeq_buzzer_claim');
+      if (buzzer.error && buzzer.error.code !== 'PGRST202')
+        console.error('Order pickup notification claim failed.');
+      await Promise.all(
+        (buzzer.data ?? []).map(async (event: any) => {
+          try {
+            await webpush.sendNotification(
+              event.subscription,
+              JSON.stringify({
+                title:
+                  event.language === 'ar'
+                    ? 'طلبك جاهز!'
+                    : 'Your order is ready!',
+                body:
+                  event.language === 'ar'
+                    ? 'تفضل باستلام طلبك من الكاونتر.'
+                    : 'Please collect your order from the counter.',
+                url: '/track-order/' + event.token,
+                tag: 'pickup-' + event.token.slice(0, 16),
+                tracking: true,
+              }),
+              { TTL: 300, timeout: 10000 },
+            );
+            delivered++;
+          } catch {
+            console.error('Order pickup notification could not be delivered.');
+          }
+        }),
       );
       const events = await checked(await db.rpc('bareeq_claim_notifications'));
       for (const event of events) {

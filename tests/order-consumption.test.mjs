@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { ids } from './helpers/inventory-database.mjs';
+import { decodeReceiptQr } from './helpers/receipt-qr.mjs';
+import { localBareeqEdge } from './helpers/bareeq-edge.mjs';
 
 test('real order RPCs consume saved recipes atomically and exactly once', async (t) => {
   const db = new PGlite({ extensions: { pgcrypto } });
@@ -161,6 +163,7 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
     variant = null,
     modifiers = [],
     orderItems,
+    actor = ids.cashier,
   } = {}) =>
     asRole('service_role', null, async () => {
       const p = {
@@ -184,8 +187,8 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
         JSON.stringify({ ...p, quote_hash: q.quote_hash }),
         key,
         'test-hash',
-        source === 'cashier' ? ids.cashier : null,
-        source === 'cashier' ? ids.cashier : null,
+        source === 'cashier' ? actor : null,
+        source === 'cashier' ? actor : null,
       ]);
     });
   const transition = (id, next, user = ids.cashier, reason = '') =>
@@ -1188,6 +1191,651 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
   await migration('20261209140648_inventory_item_opening.sql');
   await migration('20261209141654_inventory_edit_opening.sql');
   await migration('20261209153853_supplier_packages.sql');
+  await migration('20261209200534_direct_purchases.sql');
+  await migration('20261210141501_menu_product_recipes.sql');
+  await migration('20261210144751_digital_buzzer.sql');
+  await t.test(
+    'paid counter buzzer tracks preparation independently and claims push once',
+    async () => {
+      const service = (name, args) =>
+        asRole('service_role', null, () => rpc(name, args));
+      const ledger = async (id) =>
+        (
+          await db.query(
+            'select (select count(*) from public.payments where order_id=$1) payments, (select sum(quantity_change) from public.stock_movements where order_id=$1) quantity, (select preparation_status from public.orders where id=$1) preparation',
+            [id],
+          )
+        ).rows[0];
+      const before = await balance();
+      const key = crypto.randomUUID();
+      const countBeforeFailure = await orders();
+      await assert.rejects(
+        create({
+          product: 'missing',
+          fulfillment: 'dine_in',
+          actor: ids.owner,
+        }),
+        /RECIPE_MISSING/,
+      );
+      assert.equal(await orders(), countBeforeFailure);
+      assert.equal(
+        (await db.query('select count(*) n from private.digital_buzzer_tokens'))
+          .rows[0].n,
+        0,
+      );
+      await db.query(
+        'update public.staff_roles set active=true where user_id=$1',
+        [ids.cashier],
+      );
+      await db.query(
+        'update public.organization_memberships set active=true,full_name=$2 where user_id=$1',
+        [ids.cashier, 'Test cashier'],
+      );
+      await db.query('insert into auth.sessions(id,user_id) values($1,$1)', [
+        ids.cashier,
+      ]);
+      const edge = localBareeqEdge(service, ids.cashier);
+      async function counterCheckout(
+        quantity,
+        requestKey = crypto.randomUUID(),
+      ) {
+        const order = {
+          branch_id: ids.branch,
+          source: 'cashier',
+          fulfillment: 'dine_in',
+          customer_name: '',
+          payment_method: 'cash',
+          items: [{ product_id: 'latte', quantity, modifier_ids: [] }],
+        };
+        const quote = await edge('quote', { order });
+        return edge('create', {
+          order: { ...order, quote_hash: quote.quote_hash },
+          key: requestKey,
+          token: 'a'.repeat(64),
+        });
+      }
+      const order = await counterCheckout(2, key);
+      const id = order.id;
+      const staff = (next = null, user = ids.cashier, session = ids.cashier) =>
+        service('bareeq_buzzer_staff', [id, user, session, next]);
+      const queue = () =>
+        service('bareeq_buzzer_queue', [ids.cashier, ids.cashier]);
+      const preparing = await ledger(id);
+      assert.equal(preparing.preparation, 'preparing');
+      assert.equal(Number(preparing.quantity), -40);
+      assert.equal(Number(preparing.payments), 1);
+      assert.equal(await balance(), before - 40);
+      assert.ok(
+        (await queue()).some(
+          (row) => row.id === id && row.preparation_status === 'preparing',
+        ),
+      );
+      const { url, token, state } = order.tracking;
+      assert.equal(state, 'ready');
+      assert.ok(new URL(url).pathname.endsWith('/track-order/' + token));
+      const receipt = async (orderId) =>
+        (
+          await db.query(
+            `select o.*, (select jsonb_agg(to_jsonb(i)) from public.order_items i where i.order_id=o.id) as order_items
+         from public.orders o where o.id=$1`,
+            [orderId],
+          )
+        ).rows[0];
+      const firstReceipt = await receipt(id);
+      assert.equal(await decodeReceiptQr(firstReceipt, order.tracking), url);
+      assert.match(token, /^[a-f0-9]{64}$/);
+      assert.equal((await counterCheckout(2, key)).id, id);
+      assert.equal((await staff()).url, url);
+      assert.equal(
+        await service('bareeq_buzzer_public', ['0'.repeat(64)]),
+        null,
+      );
+      assert.equal(await service('bareeq_buzzer_public', [id]), null);
+      await assert.rejects(
+        asRole('anon', null, () => rpc('bareeq_buzzer_public', [token])),
+        /permission denied/,
+      );
+      await assert.rejects(
+        staff('ready', ids.cashier, crypto.randomUUID()),
+        /FORBIDDEN/,
+      );
+      await db.query(
+        'delete from public.membership_branches where organization_id=$1 and user_id=$2 and branch_id=$3',
+        [org, ids.cashier, ids.branch],
+      );
+      await assert.rejects(staff('ready'), /NOT_FOUND/);
+      assert.ok(!(await queue()).some((row) => row.id === id));
+      assert.equal((await ledger(id)).preparation, 'preparing');
+      await db.query(
+        'insert into public.membership_branches(organization_id,user_id,branch_id) values($1,$2,$3)',
+        [org, ids.cashier, ids.branch],
+      );
+      await assert.rejects(staff('collected'), /INVALID_TRANSITION/);
+      const status = await service('bareeq_buzzer_public', [
+        token,
+        JSON.stringify({
+          endpoint: 'https://fcm.googleapis.com/fcm/send/test',
+        }),
+        'ar',
+      ]);
+      assert.deepEqual(Object.keys(status).sort(), [
+        'branch',
+        'number',
+        'push',
+        'sound',
+        'status',
+      ]);
+      assert.equal(status.status, 'preparing');
+      assert.equal(
+        (await db.query('select * from public.bareeq_buzzer_claim()')).rows
+          .length,
+        0,
+      );
+      assert.deepEqual(await staff('ready'), {
+        status: 'ready',
+        changed: true,
+      });
+      assert.deepEqual(await staff('ready'), {
+        status: 'ready',
+        changed: false,
+      });
+      assert.equal(
+        (await service('bareeq_buzzer_public', [token])).status,
+        'ready',
+      );
+      const claims = await db.query(
+        'select * from public.bareeq_buzzer_claim()',
+      );
+      assert.equal(claims.rows.length, 1);
+      assert.equal(claims.rows[0].language, 'ar');
+      assert.equal(
+        (await db.query('select * from public.bareeq_buzzer_claim()')).rows
+          .length,
+        0,
+      );
+      assert.deepEqual(await staff('collected'), {
+        status: 'collected',
+        changed: true,
+      });
+      assert.deepEqual(await staff('collected'), {
+        status: 'collected',
+        changed: false,
+      });
+      assert.equal(
+        (await service('bareeq_buzzer_public', [token])).status,
+        'collected',
+      );
+      assert.deepEqual(await staff('details'), {
+        readyBy: 'Test cashier',
+        collectedBy: 'Test cashier',
+        timezone: 'Africa/Cairo',
+      });
+      assert.equal((await staff()).url, url);
+      assert.equal(await balance(), before - 40);
+      assert.deepEqual(await ledger(id), {
+        ...preparing,
+        preparation: 'collected',
+      });
+      assert.equal(
+        (
+          await db.query(
+            "select count(*) n from public.order_events where order_id=$1 and event like 'preparation.%'",
+            [id],
+          )
+        ).rows[0].n,
+        3,
+      );
+      assert.equal(
+        (
+          await db.query(
+            'select count(*) n from private.digital_buzzer_push where order_id=$1',
+            [id],
+          )
+        ).rows[0].n,
+        0,
+      );
+      const settings = (value) =>
+        service('bareeq_buzzer_settings', [
+          ids.owner,
+          ids.owner,
+          org,
+          value ? JSON.stringify(value) : null,
+        ]);
+      const defaults = await settings();
+      await assert.rejects(
+        settings({ ...defaults, enabled: 'true' }),
+        /INVALID_SETTINGS/,
+      );
+      await settings({ ...defaults, print_qr: false });
+      assert.deepEqual(await staff(), { state: 'not_applicable' });
+      assert.equal(
+        (await service('bareeq_buzzer_public', [token])).status,
+        'collected',
+      );
+      await settings({ ...defaults, enabled: false });
+      assert.equal(await service('bareeq_buzzer_public', [token]), null);
+      const disabled = await create({
+        fulfillment: 'dine_in',
+        quantity: 1,
+        actor: ids.owner,
+      });
+      assert.equal((await ledger(disabled.id)).preparation, null);
+      await settings(defaults);
+      const second = await counterCheckout(1);
+      const secondTracking = second.tracking;
+      const secondReceipt = await receipt(second.id);
+      assert.notEqual(secondTracking.url, url);
+      assert.equal(
+        await decodeReceiptQr(secondReceipt, secondTracking),
+        secondTracking.url,
+      );
+      const secondStatus = await edge(
+        'buzzer_track',
+        { token: secondTracking.token },
+        false,
+      );
+      assert.equal(String(secondStatus.number), String(second.number));
+      assert.equal(secondStatus.status, 'preparing');
+      assert.equal(
+        (await service('bareeq_buzzer_public', [token])).status,
+        'collected',
+      );
+      await db.query(
+        "update private.digital_buzzer_tokens set expires_at=now()-interval '1 minute' where order_id=$1",
+        [id],
+      );
+      assert.equal(await service('bareeq_buzzer_public', [token]), null);
+      assert.deepEqual(await staff(), { state: 'unavailable' });
+      await service('bareeq_buzzer_cleanup', []);
+      assert.equal((await ledger(id)).preparation, 'collected');
+      await db.query('delete from auth.sessions where user_id=$1', [
+        ids.cashier,
+      ]);
+      await db.query(
+        'update public.staff_roles set active=false where user_id=$1',
+        [ids.cashier],
+      );
+      await db.query(
+        'update public.organization_memberships set active=false where user_id=$1',
+        [ids.cashier],
+      );
+    },
+  );
+  await t.test(
+    'menu product and versioned recipes save together without stock changes',
+    async () => {
+      const product = {
+        id: 'integrated-recipe',
+        slug: 'integrated-recipe',
+        name: 'Integrated recipe',
+        category_id: 'coffee',
+        price_minor: 4500,
+        available: true,
+        active: true,
+        image: '',
+      };
+      const save = (
+        record,
+        recipes = [],
+        key = crypto.randomUUID(),
+        organization = org,
+      ) =>
+        asRole('authenticated', ids.owner, () =>
+          rpc('menu_product_save', [
+            organization,
+            'menu.product.save',
+            key,
+            JSON.stringify({ branch_id: ids.branch, product: record, recipes }),
+          ]),
+        );
+      const read = (id) =>
+        asRole('authenticated', ids.owner, () =>
+          rpc('menu_recipes_read', [org, ids.branch, id]),
+        );
+      const movements = () =>
+        db
+          .query('select count(*) n from public.stock_movements')
+          .then((r) => r.rows[0].n);
+      const originalMovements = await movements();
+      const historical = () =>
+        db
+          .query(
+            'select to_jsonb(c)::text as row from public.order_inventory_costs c order by to_jsonb(c)::text',
+          )
+          .then((r) => r.rows);
+      const oldCosts = await historical();
+      const advanced = () =>
+        db
+          .query(
+            "select * from public.recipe_versions where product_id='special' order by id",
+          )
+          .then((r) => r.rows);
+      const oldAdvanced = await advanced();
+      const originalSpecial = (
+        await db.query("select * from public.products where id='special'")
+      ).rows[0];
+      await save({
+        ...originalSpecial,
+        available: false,
+        description: 'Updated menu description',
+      });
+      assert.deepEqual(await advanced(), oldAdvanced);
+      await assert.rejects(save(product), /RECIPE_INCOMPLETE/);
+      assert.equal(
+        (
+          await db.query('select id from public.products where id=$1', [
+            product.id,
+          ])
+        ).rows.length,
+        0,
+      );
+      await save({ ...product, available: false });
+      const packaging = await cmd('item.save', {
+        sku: 'INTEGRATED-RECIPE-CUP',
+        name: 'Cup',
+        base_unit: 'piece',
+      });
+      const base = {
+        version: 0,
+        fulfillment: 'all',
+        ingredients: [
+          { item_id: beans.id, quantity: '18.5' },
+          { item_id: packaging.id, quantity: '1' },
+        ],
+      };
+      const counter = {
+        ...base,
+        fulfillment: 'counter',
+        ingredients: [{ item_id: beans.id, quantity: '20' }],
+      };
+      const key = crypto.randomUUID();
+      assert.deepEqual(
+        await save(product, [base, counter], key),
+        await save(product, [base, counter], key),
+      );
+      assert.equal((await read(product.id)).ingredients.length, 2);
+      const statuses = await asRole('authenticated', ids.owner, () =>
+        rpc('menu_recipes_read', [org, ids.branch]),
+      );
+      assert.equal(statuses[product.id], 'complete');
+      assert.equal(statuses.untracked, 'not_tracked');
+      await assert.rejects(
+        save({ ...product, name: 'Must roll back' }, [
+          { ...base, version: 1 },
+          {
+            ...counter,
+            version: 1,
+            ingredients: [{ item_id: packaging.id, quantity: 1.5 }],
+          },
+        ]),
+        /WHOLE_PIECES_REQUIRED/,
+      );
+      assert.equal((await read(product.id)).version, 1);
+      assert.equal(
+        (
+          await db.query('select name from public.products where id=$1', [
+            product.id,
+          ])
+        ).rows[0].name,
+        product.name,
+      );
+      await save({ ...product, available: false }, [
+        { ...base, version: 1, ingredients: [] },
+      ]);
+      assert.equal((await read(product.id)).ingredients.length, 0);
+      assert.equal(
+        (
+          await db.query(
+            "select count(*) n from public.recipe_versions where product_id=$1 and fulfillment='counter'",
+            [product.id],
+          )
+        ).rows[0].n,
+        1,
+      );
+      await assert.rejects(
+        save(product, [], crypto.randomUUID(), crypto.randomUUID()),
+        /FORBIDDEN/,
+      );
+      assert.equal(await movements(), originalMovements);
+      assert.deepEqual(await historical(), oldCosts);
+      await cmd('opening', {
+        branch_id: ids.branch,
+        item_id: packaging.id,
+        quantity: '3',
+        unit_cost_minor: '25',
+        reason: 'Recipe packaging test',
+      });
+      await save(product, [
+        { ...base, version: 2 },
+        { ...base, version: 1, fulfillment: 'counter' },
+      ]);
+      const sale = await create({
+        product: product.id,
+        quantity: 2,
+        actor: ids.owner,
+      });
+      const consumption = (
+        await db.query(
+          'select item_id,quantity_change from public.stock_movements where order_id=$1',
+          [sale.id],
+        )
+      ).rows;
+      assert.equal(
+        Number(
+          consumption.find((row) => row.item_id === beans.id).quantity_change,
+        ),
+        -37,
+      );
+      assert.equal(
+        Number(
+          consumption.find((row) => row.item_id === packaging.id)
+            .quantity_change,
+        ),
+        -2,
+      );
+    },
+  );
+  await t.test(
+    'direct purchases use real full receiving, keep legacy orders, and roll back receiving failures',
+    async () => {
+      const milk = await cmd('item.save', {
+        name: 'Direct milk',
+        sku: 'DIRECT-MILK',
+        base_unit: 'ml',
+      });
+      const cups = await cmd('item.save', {
+        name: 'Direct cups',
+        sku: 'DIRECT-CUPS',
+        base_unit: 'piece',
+      });
+      const tiny = await cmd('item.save', {
+        name: 'Direct tiny',
+        sku: 'DIRECT-TINY',
+        base_unit: 'ml',
+      });
+      const vendor = await cmd('vendor.save', { name: 'Direct supplier' });
+      const link = (item, unit_id, pack_size, quoted_cost_minor) =>
+        cmd('vendor_item.save', {
+          vendor_id: vendor.id,
+          item_id: item.id,
+          purchase_label: 'Pack',
+          unit_id,
+          pack_size,
+          quoted_cost_minor,
+        });
+      const ml = await link(milk, 'l', '1', '4000');
+      const pcs = await link(cups, 'piece', '100', '5500');
+      const small = await link(tiny, 'ml', '0.001', '100');
+      await cmd('opening', {
+        branch_id: ids.branch,
+        item_id: milk.id,
+        quantity: '1000',
+        unit_cost_minor: '2',
+        reason: 'Opening stock for weighted cost',
+      });
+      const line = (item, pack, quantity, unit_cost_minor) => ({
+        item_id: item.id,
+        package_version: pack.version,
+        quantity,
+        unit_cost_minor,
+      });
+      const items = [line(milk, ml, '5', '5000'), line(cups, pcs, '2', '6000')];
+      const payload = {
+        vendor_id: vendor.id,
+        branch_id: ids.branch,
+        purchase_date: '2026-12-09',
+        reference: 'DIRECT-001',
+        items,
+      };
+      const record = (data, key = crypto.randomUUID(), organization = org) =>
+        asRole('authenticated', ids.owner, () =>
+          rpc('record_purchase', [
+            organization,
+            'purchase.record',
+            key,
+            JSON.stringify(data),
+          ]),
+        );
+      const legacy = await cmd('purchase.create', {
+        branch_id: ids.branch,
+        vendor_id: vendor.id,
+        items: [{ item_id: milk.id, quantity: '2', unit_cost_minor: '4000' }],
+      });
+      const partial = await cmd('purchase.create', {
+        branch_id: ids.branch,
+        vendor_id: vendor.id,
+        items: [{ item_id: milk.id, quantity: '2', unit_cost_minor: '4000' }],
+      });
+      await cmd('purchase.order', { id: partial.id });
+      await cmd('purchase.receive', {
+        id: partial.id,
+        items: [{ item_id: milk.id, quantity: '1' }],
+      });
+      const old = await db.query(
+        'select * from public.purchases where id in ($1,$2) order by id',
+        [legacy.id, partial.id],
+      );
+      const key = crypto.randomUUID();
+      const paymentCount = () =>
+        db
+          .query('select count(*) as n from public.payments')
+          .then((r) => r.rows[0].n);
+      const paymentsBefore = await paymentCount();
+      const result = await record(payload, key);
+      assert.equal(await paymentCount(), paymentsBefore);
+      assert.deepEqual(await record(payload, key), result);
+      assert.equal(result.status, 'received');
+      const detail = await asRole('authenticated', ids.owner, () =>
+        rpc('inventory_read', [
+          org,
+          ids.branch,
+          'purchase',
+          1,
+          '',
+          result.id,
+          '',
+        ]),
+      );
+      assert.equal(detail.vendor_name, 'Direct supplier');
+      assert.equal(Number(detail.total_minor), 37000);
+      assert.equal(Number(detail.additional_cost_minor), 0);
+      assert.deepEqual(
+        detail.items
+          .map((x) => [
+            Number(x.received_quantity) * Number(x.base_factor),
+            Number(x.landed_total_minor),
+            Number(x.discount_minor),
+            Number(x.tax_minor),
+          ])
+          .sort((a, b) => a[0] - b[0]),
+        [
+          [200, 12000, 0, 0],
+          [5000, 25000, 0, 0],
+        ],
+      );
+      const receipts = await db.query(
+        'select id from public.purchase_receipts where purchase_id=$1',
+        [result.id],
+      );
+      assert.deepEqual(receipts.rows, [{ id: result.receipt_id }]);
+      assert.equal(
+        (
+          await db.query(
+            'select count(*) n from public.stock_movements where reference_id=$1',
+            [result.receipt_id],
+          )
+        ).rows[0].n,
+        2,
+      );
+      const balance = (
+        await db.query(
+          'select quantity,value_minor from public.stock_balances where branch_id=$1 and item_id=$2',
+          [ids.branch, milk.id],
+        )
+      ).rows[0];
+      assert.equal(Number(balance.quantity), 7000);
+      assert.equal(Number(balance.value_minor), 31000);
+      assert.deepEqual(
+        (
+          await db.query(
+            'select * from public.purchases where id in ($1,$2) order by id',
+            [legacy.id, partial.id],
+          )
+        ).rows,
+        old.rows,
+      );
+      const pending = await asRole('authenticated', ids.owner, () =>
+        rpc('inventory_read', [
+          org,
+          ids.branch,
+          'purchases',
+          1,
+          '',
+          null,
+          'pending',
+        ]),
+      );
+      assert.ok(
+        pending.rows.some((row) => row.id === legacy.id) &&
+          pending.rows.some((row) => row.id === partial.id),
+      );
+      assert.ok(!pending.rows.some((row) => row.id === result.id));
+      const snapshot = () =>
+        db
+          .query(
+            'select (select count(*) from public.purchases) purchases,(select count(*) from public.purchase_receipts) receipts,(select count(*) from public.stock_movements) movements,(select count(*) from public.payments) payments',
+          )
+          .then((r) => r.rows[0]);
+      const before = await snapshot();
+      await assert.rejects(
+        record({
+          ...payload,
+          items: [items[0], line(tiny, small, '0.000001', '100')],
+        }),
+        /QUANTITY_PRECISION_EXCEEDED/,
+      );
+      await assert.rejects(
+        record({ ...payload, branch_id: crypto.randomUUID() }),
+        /FORBIDDEN/,
+      );
+      await assert.rejects(
+        record(payload, crypto.randomUUID(), crypto.randomUUID()),
+        /FORBIDDEN/,
+      );
+      assert.deepEqual(await snapshot(), before);
+      assert.equal(
+        Number(
+          (
+            await db.query(
+              'select quoted_cost_minor from public.vendor_items where vendor_id=$1 and item_id=$2',
+              [vendor.id, milk.id],
+            )
+          ).rows[0].quoted_cost_minor,
+        ),
+        4000,
+      );
+    },
+  );
   await t.test(
     'supplier and packages save atomically, preserve purchase snapshots, and never move stock',
     async () => {

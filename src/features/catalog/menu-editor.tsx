@@ -17,13 +17,13 @@ import type { Product } from '@/types/catalog';
 import { useMenuEditor } from '@/features/catalog/hooks/use-menu-editor';
 import { catalogLabel } from '@/i18n/catalog-label';
 
-export function MenuEditor() {
+export function MenuEditor({ userId }: { userId?: string }) {
   const tr = useCopy();
   const money = useMoney();
   const { language, isArabic } = useI18n();
   const label = (ar: string, en: string) => (isArabic ? ar : en);
 
-  const controller = useMenuEditor();
+  const controller = useMenuEditor(userId);
   const {
     menu,
     edit,
@@ -44,6 +44,13 @@ export function MenuEditor() {
 
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [recipeFilter, setRecipeFilter] = useState('all');
+  const recipeStatuses = controller.recipeStatuses.data;
+  const recipeLabels = {
+    complete: label('مكتملة', 'Complete'),
+    incomplete: label('غير مكتملة', 'Incomplete'),
+    not_tracked: label('لا يُتتبّع', 'Not tracked'),
+  };
 
   const stats = useMemo(() => {
     const total = products.length;
@@ -56,6 +63,8 @@ export function MenuEditor() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
+      if (recipeFilter !== 'all' && recipeStatuses?.[p.id] !== recipeFilter)
+        return false;
       if (categoryFilter !== 'all' && p.category_id !== categoryFilter)
         return false;
       if (statusFilter === 'available' && !(p.active && p.available))
@@ -72,7 +81,14 @@ export function MenuEditor() {
         return false;
       return true;
     });
-  }, [products, categoryFilter, statusFilter, search]);
+  }, [
+    products,
+    categoryFilter,
+    statusFilter,
+    search,
+    recipeFilter,
+    recipeStatuses,
+  ]);
 
   const currentPage = Math.min(
     page,
@@ -205,6 +221,24 @@ export function MenuEditor() {
       </FilterBar>
 
       {error && <ErrorBanner message={tr(error)} />}
+      <Select
+        wrapperClassName="sm:w-56"
+        aria-label={label('حالة الوصفة', 'Recipe status')}
+        value={recipeFilter}
+        onChange={(event) => {
+          setRecipeFilter(event.target.value);
+          setPage(1);
+        }}
+      >
+        <option value="all">
+          {label('كل حالات الوصفات', 'All recipe statuses')}
+        </option>
+        {Object.entries(recipeLabels).map(([value, caption]) => (
+          <option key={value} value={value}>
+            {caption}
+          </option>
+        ))}
+      </Select>
 
       <DataTable
         title={label('المنتجات', 'Products')}
@@ -355,6 +389,15 @@ export function MenuEditor() {
                   : tr('Hidden')}
               </StatusBadge>
             ),
+          },
+          {
+            key: 'recipe',
+            header: label('حالة الوصفة', 'Recipe Status'),
+            cell: (product) =>
+              recipeLabels[recipeStatuses?.[product.id] ?? 'incomplete'] &&
+              recipeStatuses?.[product.id]
+                ? recipeLabels[recipeStatuses[product.id]]
+                : '—',
           },
           {
             key: 'action',

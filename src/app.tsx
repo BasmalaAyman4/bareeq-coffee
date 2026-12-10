@@ -18,6 +18,7 @@ import { I18nProvider } from './i18n/i18n-provider';
 
 import { FounderPage } from './pages/founder';
 import { CashierPage } from './pages/cashier';
+import { OrderTracking } from './pages/order-tracking';
 
 export function App() {
   return (
@@ -29,12 +30,16 @@ export function App() {
   );
 }
 function AppContent() {
+  const rawPath = usePathname();
+  const path = rawPath.replace(/\/index\.html$/, '').replace(/\/$/, '') || '/';
+  if (path === '/track-order') return <OrderTracking />;
+  return <StorefrontAndStaff path={path} />;
+}
+function StorefrontAndStaff({ path }: { path: string }) {
   const tr = useCopy();
 
   const products = useProducts();
   const menu = useMenu();
-  const rawPath = usePathname();
-  const path = rawPath.replace(/\/index\.html$/, '').replace(/\/$/, '') || '/';
   const product = path.startsWith('/product/')
     ? products.find((item) => item.slug === path.slice('/product/'.length))
     : undefined;

@@ -1,6 +1,7 @@
 import { createRoot, hydrateRoot } from 'react-dom/client';
 import { App } from './app';
 import { ServerPath } from './router';
+import { trackingRoute } from './lib/tracking-route';
 const rawPath =
   location.hash.replace(/^#/, '') ||
   location.pathname.replace(/^\/bareeq-coffee/, '') ||
@@ -14,7 +15,10 @@ const app = (
 // Staff pages depend on an auth session and browser-only Supabase state. They
 // intentionally render a fresh client tree so a stale static login shell can
 // never cause a React hydration mismatch after deployment.
-if (/^\/(dashboard|founder|cashier)(\/|$)/.test(appPath)) {
+if (
+  trackingRoute(location.pathname) ||
+  /^\/(dashboard|founder|cashier)(\/|$)/.test(appPath)
+) {
   createRoot(document.getElementById('root')!).render(app);
 } else {
   hydrateRoot(document.getElementById('root')!, app);

@@ -4,10 +4,11 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 
-function workerFixture({ fail = false } = {}) {
+function workerFixture({ fail = false, buzzer = false } = {}) {
   const calls = [];
   let handler,
-    claimed = false;
+    claimed = false,
+    buzzerClaimed = false;
   const events = [
     { id: 1, order_id: 'order-1', audience: 'founder' },
     { id: 2, order_id: 'order-2', audience: 'cashier' },
@@ -24,6 +25,15 @@ function workerFixture({ fail = false } = {}) {
           },
         };
       if (name === 'bareeq_cleanup_candidates') return { data: [] };
+      if (name === 'bareeq_buzzer_cleanup') return { data: null };
+      if (name === 'bareeq_buzzer_claim') {
+        const data =
+          buzzer && !buzzerClaimed
+            ? [{ subscription: {}, language: 'ar', token: 'a'.repeat(64) }]
+            : [];
+        buzzerClaimed = true;
+        return { data };
+      }
       if (name === 'bareeq_claim_notifications') {
         const data = claimed ? [] : events;
         claimed = true;
@@ -89,6 +99,17 @@ function workerFixture({ fail = false } = {}) {
     );
   return { calls, run };
 }
+
+test('concurrent worker invocations send one localized pickup notification with its tracking link', async () => {
+  const f = workerFixture({ buzzer: true });
+  await Promise.all([f.run({ mode: 'notifications' }), f.run()]);
+  const pickup = f.calls.filter(
+    (call) => call[0] === 'push' && call[1].tracking,
+  );
+  assert.equal(pickup.length, 1);
+  assert.equal(pickup[0][1].title, 'طلبك جاهز!');
+  assert.equal(pickup[0][1].url, '/track-order/' + 'a'.repeat(64));
+});
 
 test('immediate worker skips cleanup and concurrent scheduled run cannot claim the same events', async () => {
   const f = workerFixture();
@@ -175,6 +196,41 @@ for (const scope of [
     );
   });
 }
+
+test('customer pickup notification opens its own tracking page without redirecting a cashier tab', async () => {
+  const scope = 'https://example.com/cafe/';
+  const url = scope + 'track-order/' + 'a'.repeat(64);
+  const handlers = {};
+  const opened = [];
+  const context = vm.createContext({
+    URL,
+    self: {
+      registration: { scope },
+      addEventListener: (name, callback) => {
+        handlers[name] = callback;
+      },
+      clients: {
+        matchAll: async () => [
+          {
+            url: scope + 'cashier',
+            navigate: () => assert.fail('Cashier should stay on POS'),
+          },
+        ],
+        openWindow: async (target) => opened.push(target),
+      },
+    },
+  });
+  vm.runInContext(fs.readFileSync('public/sw.js', 'utf8'), context);
+  let pending;
+  handlers.notificationclick({
+    notification: { data: { url, tracking: true }, close() {} },
+    waitUntil: (work) => {
+      pending = work;
+    },
+  });
+  await pending;
+  assert.deepEqual(opened, [url]);
+});
 
 function notificationFixture(permission, failSubscribe = false) {
   const calls = [],

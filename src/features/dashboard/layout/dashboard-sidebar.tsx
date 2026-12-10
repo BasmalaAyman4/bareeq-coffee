@@ -30,6 +30,11 @@ export function DashboardSidebar({
   if (!founder) {
     const cashierLinks: NavLink[] = [
       { id: 'counter', label: t('newCounterOrder'), icon: 'packagePlus' },
+      {
+        id: 'active-orders',
+        label: label('الطلبات الحالية', 'Active Orders'),
+        icon: 'clipboardList',
+      },
       { id: 'orders', label: t('orders'), icon: 'clipboardList' },
     ];
     return (
@@ -102,11 +107,6 @@ export function DashboardSidebar({
       title: label('المخزون والتوريد', 'INVENTORY MANAGEMENT'),
       links: [
         {
-          id: 'inventory_overview',
-          label: label('نظرة عامة للمخزون', 'Inventory Overview'),
-          icon: 'inventoryOverview',
-        },
-        {
           id: 'inventory',
           label: label('أصناف المخزون', 'Stock Items'),
           icon: 'inventory',
@@ -120,11 +120,6 @@ export function DashboardSidebar({
           id: 'purchases',
           label: label('المشتريات', 'Purchases'),
           icon: 'purchases',
-        },
-        {
-          id: 'recipes',
-          label: label('الوصفات', 'Recipes'),
-          icon: 'recipes',
         },
         {
           id: 'movements',

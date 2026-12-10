@@ -56,11 +56,14 @@ export function useDashboard(roleHint: boolean | null = null) {
   });
   useEffect(() => {
     setFilter('all');
+    const params = new URLSearchParams(location.search);
     setView(
-      new URLSearchParams(location.search).has('order')
+      params.has('order')
         ? 'orders'
         : founder
-          ? 'overview'
+          ? params.get('view') === 'inventory_overview'
+            ? 'inventory'
+            : 'overview'
           : 'counter',
     );
   }, [founder]);

@@ -9,11 +9,13 @@ export function FilterBar({
   pills,
   meta,
   className,
+  searchFilters,
 }: {
   children: ReactNode;
   pills?: ReactNode;
   meta?: ReactNode;
   className?: string;
+  searchFilters?: 2 | 3;
 }) {
   return (
     <section
@@ -22,7 +24,17 @@ export function FilterBar({
         className,
       )}
     >
-      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+      <div
+        className={cn(
+          searchFilters
+            ? 'grid min-w-0 items-center gap-2.5 sm:grid-cols-2 [&>*]:min-w-0'
+            : 'flex flex-col gap-2.5 lg:flex-row lg:items-center',
+          searchFilters === 2 &&
+            'lg:grid-cols-[minmax(0,2fr)_repeat(2,minmax(0,1fr))_auto]',
+          searchFilters === 3 &&
+            'lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]',
+        )}
+      >
         {children}
       </div>
       {pills && (

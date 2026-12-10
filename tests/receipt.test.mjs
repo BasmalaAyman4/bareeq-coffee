@@ -98,6 +98,45 @@ test('QR destination is the public website without order credentials', () => {
     'https://basmalaayman4.github.io/bareeq-coffee/',
   );
 });
+test('eligible receipt includes the stable tracking destination and preserves the printed order', () => {
+  const token = 'a'.repeat(64);
+  const url = 'https://example.test/cafe/track-order/' + token;
+  assert.equal(exports.receiptTrackingUrl({ state: 'ready', url, token }), url);
+  const html = exports.receiptHtml(
+    { ...order, branches: { name: 'Test & Cafe' } },
+    58,
+    'logo',
+    'data:image/png;base64,cXI=',
+    'Cashier',
+    { url, isArabic: true },
+  );
+  assert.ok(html.includes(url));
+  assert.ok(html.includes('تابع حالة طلبك'));
+  assert.ok(html.includes('data:image/png;base64,cXI='));
+  assert.ok(html.includes('Test &amp; Cafe'));
+  assert.ok(html.includes('Invoice No.: 123'));
+  assert.ok(html.includes('Visa:'));
+});
+test('an eligible receipt cannot silently substitute a homepage QR', () => {
+  assert.equal(exports.receiptTrackingUrl({ state: 'not_applicable' }), null);
+  assert.throws(
+    () => exports.receiptTrackingUrl(),
+    /TRACKING_RECEIPT_UNAVAILABLE/,
+  );
+  assert.throws(
+    () => exports.receiptTrackingUrl({ state: 'unavailable' }),
+    /TRACKING_RECEIPT_UNAVAILABLE/,
+  );
+  assert.throws(
+    () =>
+      exports.receiptTrackingUrl({
+        state: 'ready',
+        url: 'https://example.test/',
+        token: 'a'.repeat(64),
+      }),
+    /TRACKING_RECEIPT_UNAVAILABLE/,
+  );
+});
 test('collected payment or cashier order shows full paid amount without paid_at column', () => {
   const collected = exports.receiptHtml(
     {

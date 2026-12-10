@@ -178,7 +178,7 @@ try {
   for (const route of routes) {
     const product = products.find((p) => route === '/product/' + p.slug);
     const title = product ? product.name : pageTitles[route] || 'Bareeq';
-    const html = createDocument(title, render(route));
+    const html = createDocument(title, render(route), route);
     const dir = outputPath(route);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'index.html'), versionAssets(html));
@@ -189,7 +189,7 @@ try {
   fs.rmSync(outputPath('render.cjs'), { force: true });
   fs.writeFileSync(
     outputPath('404.html'),
-    versionAssets(createDocument('Page not found', render('/404'))),
+    versionAssets(createDocument('Page not found', render('/404'), '/404')),
   );
   // GitHub Pages can serve the custom 404 document for a deep staff URL before
   // looking up a nested index file. Keep a deterministic fallback for those
@@ -199,7 +199,14 @@ try {
     outputPath('404.html'),
     fs
       .readFileSync(outputPath('404.html'), 'utf8')
-      .replace('</head>', staffFallback + '</head>'),
+      .replace(
+        '</head>',
+        staffFallback +
+          (process.env.DEPLOY_TARGET === 'github-pages'
+            ? `<script>(function(){var m=location.pathname.match(/^(.*)\\/track-order\\/([a-f0-9]{64})\\/?$/);if(m)location.replace(m[1]+'/track-order/#'+m[2]);})();</script>`
+            : '') +
+          '</head>',
+      ),
   );
   // GitHub Pages project sites are served below /bareeq-coffee. Rewrite
   // document and manifest asset URLs for that deployment target.

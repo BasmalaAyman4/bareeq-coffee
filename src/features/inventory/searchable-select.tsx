@@ -14,6 +14,9 @@ export function SearchableSelect<Item extends { id: string }>({
   onSelect,
   optionLabel,
   excluded,
+  disabled,
+  isDisabled,
+  labels,
 }: {
   queryKey: readonly unknown[];
   loadPage: (search: string, page: number) => Promise<Page<Item>>;
@@ -21,8 +24,12 @@ export function SearchableSelect<Item extends { id: string }>({
   onSelect: (item: Item) => void;
   optionLabel: (item: Item) => string;
   excluded: ReadonlySet<string>;
+  disabled?: boolean;
+  isDisabled?: (item: Item) => boolean;
+  labels?: { field: string; placeholder: string; search: string };
 }) {
   const { label, isArabic } = useInventoryLabels();
+  const fieldLabel = labels?.field ?? label('صنف المخزون', 'Inventory item');
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const term = useDebouncedSearch(search);
@@ -52,35 +59,36 @@ export function SearchableSelect<Item extends { id: string }>({
       <Popover.Trigger asChild>
         <UIButton
           tone="secondary"
+          disabled={disabled}
           className="w-full justify-start"
           aria-label={
-            value
-              ? `${label('صنف المخزون', 'Inventory item')}: ${optionLabel(value)}`
-              : label('صنف المخزون', 'Inventory item')
+            value ? `${fieldLabel}: ${optionLabel(value)}` : fieldLabel
           }
         >
           <span className="truncate">
-            {value ? optionLabel(value) : label('اختر صنفًا', 'Select an item')}
+            {value
+              ? optionLabel(value)
+              : (labels?.placeholder ?? label('اختر صنفًا', 'Select an item'))}
           </span>
         </UIButton>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
           dir={isArabic ? 'rtl' : 'ltr'}
-          aria-label={label('اختيار صنف المخزون', 'Choose inventory item')}
+          aria-label={fieldLabel}
           align="start"
           sideOffset={4}
           className="z-[80] grid w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] gap-2 rounded-xl border border-[#DDD3CA] bg-white p-2 shadow-lg"
         >
           <SearchInput
-            aria-label={label(
-              'ابحث بالاسم أو رمز الصنف',
-              'Search by item name or SKU',
-            )}
-            placeholder={label(
-              'ابحث بالاسم أو رمز الصنف',
-              'Search by name or SKU',
-            )}
+            aria-label={
+              labels?.search ??
+              label('ابحث بالاسم أو رمز الصنف', 'Search by item name or SKU')
+            }
+            placeholder={
+              labels?.search ??
+              label('ابحث بالاسم أو رمز الصنف', 'Search by name or SKU')
+            }
             value={search}
             onChange={(event) => setSearch(event.target.value.slice(0, 120))}
             onKeyDown={(event) => {
@@ -111,7 +119,7 @@ export function SearchableSelect<Item extends { id: string }>({
                     tone="quiet"
                     size="sm"
                     className="justify-start"
-                    disabled={excluded.has(item.id)}
+                    disabled={excluded.has(item.id) || isDisabled?.(item)}
                     onClick={() => {
                       onSelect(item);
                       setOpen(false);

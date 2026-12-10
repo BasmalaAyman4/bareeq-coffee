@@ -16,7 +16,8 @@ function escapeHtml(value) {
 const introScript =
   "document.documentElement.setAttribute('data-intro-pending', '');";
 
-export function createDocument(title, content) {
+export function createDocument(title, content, route) {
+  const tracking = route === '/track-order';
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -25,10 +26,12 @@ export function createDocument(title, content) {
     <meta name="theme-color" content="#741F28">
     <title>${escapeHtml(title)} | Bareeq</title>
     <meta name="description" content="Explore Bareeq coffee, cakes and savory bites. Find us in Helwan, Mostafa Safwat Street.">
-    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="manifest" href="/${tracking ? 'order-tracking' : 'manifest'}.webmanifest">
     <link rel="apple-touch-icon" href="/assets/bareeq-logo.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-title" content="Bareeq Founder">
+    <meta name="apple-mobile-web-app-title" content="${tracking ? 'Bareeq' : 'Bareeq Founder'}">
+    ${tracking || route === '/404' ? '<meta name="referrer" content="no-referrer">' : ''}
+    ${tracking ? '<meta name="robots" content="noindex, nofollow">' : ''}
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="mobile-web-app-capable" content="yes">
     <link rel="icon" href="/assets/bareeq-logo.png">
@@ -37,7 +40,7 @@ export function createDocument(title, content) {
     <link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/style.css">
     <link rel="stylesheet" href="/tailwind.css">
-    <script>${introScript}</script>
+    ${tracking ? '' : `<script>${introScript}</script>`}
   </head>
   <body>
     <div id="root">${content}</div>

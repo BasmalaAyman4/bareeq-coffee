@@ -15,6 +15,13 @@ import type { DashboardController } from '@/features/dashboard/hooks/use-dashboa
 import { OrderAmounts } from './order-amounts';
 import { useState } from 'react';
 import { CounterReceipt } from '@/features/counter/components/counter-receipt';
+import {
+  preparationLabel,
+  preparationTone,
+  type PreparationStatus,
+} from '../preparation';
+import { api } from '@/services/api';
+import { useQuery } from '@tanstack/react-query';
 
 export function OrderDetailsModal({
   selected,
@@ -40,6 +47,33 @@ export function OrderDetailsModal({
   const money = useMoney(selected?.currency);
   const { t, isArabic, language } = useI18n();
   const [printOrderId, setPrintOrderId] = useState<string | null>(null);
+  const preparation = selected?.preparation_status as
+    PreparationStatus | undefined;
+  const staff = useQuery({
+    queryKey: [
+      'preparation-detail',
+      selected?.id,
+      selected?.preparation_ready_by,
+      selected?.preparation_collected_by,
+    ],
+    queryFn: () =>
+      api<{ readyBy?: string; collectedBy?: string; timezone?: string }>(
+        'buzzer_details',
+        { order_id: selected.id },
+      ),
+    enabled: !!preparation,
+    retry: false,
+  });
+  const label = (en: string, ar: string) => (isArabic ? ar : en);
+  const timestamp = (value: string | null) =>
+    value
+      ? new Intl.DateTimeFormat(language, {
+          dateStyle: 'short',
+          timeStyle: 'short',
+          numberingSystem: 'latn',
+          timeZone: staff.data?.timezone ?? selected?.timezone,
+        }).format(new Date(value))
+      : '—';
 
   if (printOrderId && selected?.id === printOrderId) {
     return (
@@ -82,6 +116,46 @@ export function OrderDetailsModal({
             </StatusBadge>
           </div>
 
+          {preparation && (
+            <dl className="grid grid-cols-2 gap-3 rounded-xl border p-4 text-sm sm:grid-cols-3">
+              <div>
+                <dt>{label('Preparation status', 'حالة التحضير')}</dt>
+                <dd>
+                  <StatusBadge tone={preparationTone[preparation]}>
+                    {preparationLabel(preparation, isArabic)}
+                  </StatusBadge>
+                </dd>
+              </div>
+              <div>
+                <dt>{label('Created at', 'وقت إنشاء الطلب')}</dt>
+                <dd>{timestamp(selected.created_at)}</dd>
+              </div>
+              <div>
+                <dt>{label('Ready at', 'وقت الجاهزية')}</dt>
+                <dd>
+                  {timestamp(selected.preparation_ready_at)}{' '}
+                  {staff.data?.readyBy && <span>· {staff.data.readyBy}</span>}
+                </dd>
+              </div>
+              <div>
+                <dt>{label('Collected at', 'وقت التسليم')}</dt>
+                <dd>
+                  {timestamp(selected.preparation_collected_at)}{' '}
+                  {staff.data?.collectedBy && (
+                    <span>· {staff.data.collectedBy}</span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>{label('Preparation duration', 'مدة التحضير')}</dt>
+                <dd>
+                  {selected.preparation_ready_at
+                    ? `${formatQuantity(Math.max(0, (Date.parse(selected.preparation_ready_at) - Date.parse(selected.created_at)) / 60000), language)} ${label('min', 'دقيقة')}`
+                    : '—'}
+                </dd>
+              </div>
+            </dl>
+          )}
           {selected.source === 'cashier' && (
             <div>
               <UIButton

@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { trackingRoute } from '@/lib/tracking-route';
 export const ServerPath = createContext('/');
 const basePath = () =>
   typeof window !== 'undefined' &&
@@ -8,6 +9,7 @@ const basePath = () =>
 export function usePathname() {
   const initial = useContext(ServerPath);
   const clientPath = () => {
+    if (trackingRoute(window.location.pathname)) return '/track-order';
     const hash = window.location.hash.replace(/^#/, '');
     const raw = hash.startsWith('/')
       ? hash

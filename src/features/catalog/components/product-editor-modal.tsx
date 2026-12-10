@@ -16,6 +16,7 @@ import site from '@/data/site.json';
 import { currencyDigits } from '@/lib/number-format';
 import { validateNumericValue } from '@/lib/numeric-input';
 import type { Controller } from '@/features/catalog/hooks/use-menu-editor';
+import { ProductRecipe } from './product-recipe';
 
 export function ProductEditorModal({
   menu,
@@ -29,20 +30,20 @@ export function ProductEditorModal({
   setImageFile,
   save,
   uploadImage,
-}: Pick<
-  Controller,
-  | 'menu'
-  | 'edit'
-  | 'setEdit'
-  | 'error'
-  | 'setError'
-  | 'busy'
-  | 'uploading'
-  | 'imageFile'
-  | 'setImageFile'
-  | 'save'
-  | 'uploadImage'
->) {
+  scope,
+  recipe,
+  recipeLoading,
+  recipeError,
+  saveBlocked,
+  setRecipeBranch,
+  recipeBranchLocked,
+  updateRecipe,
+  setIngredientEditing,
+  target,
+  targetKey,
+  setRecipeTarget,
+  ingredientEditing,
+}: Controller) {
   const tr = useCopy();
   const money = useMoney();
   const { isArabic } = useI18n();
@@ -50,10 +51,13 @@ export function ProductEditorModal({
 
   if (!edit) return null;
 
-  const isEditing = !!menu.data?.products.some((p) => p.id === edit.id);
+  const product = menu.data?.products.find((p) => p.id === edit.id);
+  const isEditing = !!product;
+  const variant = product?.variants.find((row) => row.id === target.variant_id);
   const closeEditor = () => {
     if (!busy && !uploading) {
       setImageFile(null);
+      setIngredientEditing(false);
       setEdit(null);
     }
   };
@@ -74,7 +78,10 @@ export function ProductEditorModal({
         icon="coffee"
         backAction={closeEditor}
         breadcrumbs={[
-          { label: label('إدارة القائمة', 'Menu Management'), onClick: closeEditor },
+          {
+            label: label('إدارة القائمة', 'Menu Management'),
+            onClick: closeEditor,
+          },
           { label: label('المنتجات', 'Products'), onClick: closeEditor },
           {
             label: isEditing
@@ -94,6 +101,14 @@ export function ProductEditorModal({
       />
 
       {error && <ErrorBanner message={tr(error)} />}
+      {!scope && !recipeLoading && (
+        <ErrorBanner
+          message={label(
+            'لا يوجد فرع مخزون متاح لحفظ المنتج والوصفة.',
+            'An accessible inventory branch is required to save this product and its recipe.',
+          )}
+        />
+      )}
 
       <form
         id="product-editor"
@@ -110,7 +125,10 @@ export function ProductEditorModal({
           className="lg:col-span-7"
           bodyClassName="grid gap-4 sm:grid-cols-2"
         >
-          <Field label={label('اسم المنتج (بالإنجليزية)', 'Product Name (English)')} required>
+          <Field
+            label={label('اسم المنتج (بالإنجليزية)', 'Product Name (English)')}
+            required
+          >
             <TextInput
               required
               placeholder="e.g. Iced Latte"
@@ -121,7 +139,10 @@ export function ProductEditorModal({
             />
           </Field>
 
-          <Field label={label('اسم المنتج (بالعربية)', 'Product Name (Arabic)')} dir="rtl">
+          <Field
+            label={label('اسم المنتج (بالعربية)', 'Product Name (Arabic)')}
+            dir="rtl"
+          >
             <TextInput
               placeholder="مثال: لاتيه مثلج"
               value={edit.name_ar ?? ''}
@@ -203,23 +224,45 @@ export function ProductEditorModal({
             />
           </Field>
 
-          <Field className="sm:col-span-2" label={label('السعر', 'Price')} required>
+          <Field
+            className="sm:col-span-2"
+            label={label('السعر', 'Price')}
+            required
+          >
             <TextInput
               type="number"
-              numeric={{ kind: 'money', currency: site.currency, allowZero: true }}
+              numeric={{
+                kind: 'money',
+                currency: site.currency,
+                allowZero: true,
+              }}
               prefix={label('ج.م', 'EGP')}
               placeholder="0.00"
               key={edit.id}
-              defaultValue={edit.price_minor === null ? '' : edit.price_minor / 10 ** currencyDigits(site.currency)}
+              defaultValue={
+                edit.price_minor === null
+                  ? ''
+                  : edit.price_minor / 10 ** currencyDigits(site.currency)
+              }
               onChange={(event) => {
-                if (validateNumericValue(event.target.value, { kind: 'money', currency: site.currency, allowZero: true })) return;
+                if (
+                  validateNumericValue(event.target.value, {
+                    kind: 'money',
+                    currency: site.currency,
+                    allowZero: true,
+                  })
+                )
+                  return;
                 setEdit({
                   ...edit,
                   price_minor:
                     event.target.value === ''
                       ? null
-                      : Math.round(Number(event.target.value) * 10 ** currencyDigits(site.currency)),
-                })
+                      : Math.round(
+                          Number(event.target.value) *
+                            10 ** currencyDigits(site.currency),
+                        ),
+                });
               }}
             />
           </Field>
@@ -313,6 +356,122 @@ export function ProductEditorModal({
           </SectionCard>
         </div>
 
+        {scope && (
+          <>
+            {scope.organization.branches.length > 1 && (
+              <div className="lg:col-span-12 sm:max-w-xs">
+                <Field
+                  label={label('فرع تقدير التكلفة', 'Cost estimate branch')}
+                >
+                  <Select
+                    value={scope.branchId}
+                    disabled={busy || recipeBranchLocked}
+                    onChange={(event) => setRecipeBranch(event.target.value)}
+                  >
+                    {scope.organization.branches.map((branch) => (
+                      <option key={branch.id} value={branch.id}>
+                        {branch.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
+            )}
+            {isEditing && (
+              <details className="lg:col-span-12 rounded-xl border border-[#EFE9E3] bg-[#FAF7F4] p-3">
+                <summary className="cursor-pointer font-semibold">
+                  {label('إعدادات الوصفة المتقدمة', 'Advanced recipe settings')}
+                </summary>
+                <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                  {!!product?.variants.length && (
+                    <Field label={label('الحجم أو الخيار', 'Variant')}>
+                      <Select
+                        value={target.variant_id}
+                        disabled={busy || ingredientEditing}
+                        onChange={(e) =>
+                          setRecipeTarget({
+                            ...target,
+                            variant_id: e.target.value,
+                          })
+                        }
+                      >
+                        <option value="">
+                          {label('الوصفة الأساسية', 'Base recipe')}
+                        </option>
+                        {product.variants.map((row) => (
+                          <option key={row.id} value={row.id}>
+                            {isArabic && row.name_ar ? row.name_ar : row.name}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  )}
+                  {!!product?.modifiers.length && (
+                    <Field label={label('الإضافة', 'Modifier')}>
+                      <Select
+                        value={target.modifier_id}
+                        disabled={busy || ingredientEditing}
+                        onChange={(e) =>
+                          setRecipeTarget({
+                            ...target,
+                            modifier_id: e.target.value,
+                          })
+                        }
+                      >
+                        <option value="">
+                          {label('بدون إضافة', 'No modifier')}
+                        </option>
+                        {product.modifiers.map((row) => (
+                          <option key={row.id} value={row.id}>
+                            {isArabic && row.name_ar ? row.name_ar : row.name}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  )}
+                  <Field label={label('نوع الطلب', 'Order type')}>
+                    <Select
+                      value={target.fulfillment}
+                      disabled={busy || ingredientEditing}
+                      onChange={(e) =>
+                        setRecipeTarget({
+                          ...target,
+                          fulfillment: e.target.value,
+                        })
+                      }
+                    >
+                      <option value="all">
+                        {label('جميع الطلبات', 'All order types')}
+                      </option>
+                      <option value="counter">
+                        {label('الكاشير', 'Counter')}
+                      </option>
+                      <option value="collection">
+                        {label('استلام', 'Collection')}
+                      </option>
+                      <option value="delivery">
+                        {label('توصيل', 'Delivery')}
+                      </option>
+                    </Select>
+                  </Field>
+                </div>
+              </details>
+            )}
+            <ProductRecipe
+              key={`${edit.id}:${targetKey}`}
+              scope={scope}
+              recipe={recipe}
+              price={Number(variant?.price_minor ?? edit.price_minor ?? 0)}
+              showProfit={!target.modifier_id}
+              update={updateRecipe}
+              busy={busy}
+              loading={recipeLoading}
+              error={recipeError}
+              onEditing={setIngredientEditing}
+            />
+          </>
+        )}
+
         {/* Bottom sticky action bar */}
         <div className="lg:col-span-12 flex flex-wrap items-center justify-end gap-3 rounded-2xl border border-solid border-[#E7DFD8] bg-white px-5 py-3.5 shadow-sm">
           <UIButton
@@ -326,7 +485,7 @@ export function ProductEditorModal({
             type="submit"
             tone="primary"
             leadingIcon="check"
-            disabled={busy || uploading || !!imageFile}
+            disabled={busy || uploading || !!imageFile || saveBlocked}
             loading={busy}
           >
             {uploading ? tr('Uploading image…') : tr('Save product')}
