@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Bell, Check, Coffee, Share, Volume2, X } from 'lucide-react';
 import { Dialog } from '@/components/ui/modal';
 import { UIButton } from '@/components/ui/button';
+import Link from '@/router';
 import { preparationLabel, type PreparationStatus } from '../preparation';
 import type { NotificationState } from '@/pages/order-tracking';
 
@@ -73,6 +74,7 @@ const steps = [
 ] as const;
 
 type Props = {
+  orderLink?: string;
   arabic: boolean;
   logo: string;
   order?: {
@@ -94,6 +96,7 @@ type Props = {
 };
 
 export function TrackingScreen({
+  orderLink,
   arabic,
   logo,
   order,
@@ -109,6 +112,7 @@ export function TrackingScreen({
   closeSheet,
 }: Props) {
   const [installHelp, setInstallHelp] = useState(false);
+  const [copied, setCopied] = useState(false);
   const l = (en: string, ar: string) => (arabic ? ar : en);
   const stayOpen = l(
     'Sound works while this page is active.',
@@ -179,7 +183,12 @@ export function TrackingScreen({
     >
       <div className="mx-auto w-full min-w-0 max-w-[420px]">
         <header className="mb-3 flex items-center justify-between border-b border-bareeq-burgundy/10 pb-2">
-          <img className="h-11 w-11 object-contain" src={logo} alt="Bareeq" />
+          <Link
+            href="/"
+            aria-label={l('Bareeq homepage', 'الصفحة الرئيسية لبريق')}
+          >
+            <img className="h-11 w-11 object-contain" src={logo} alt="Bareeq" />
+          </Link>
           <UIButton tone="outline" size="sm" onClick={onLanguage}>
             {arabic ? 'English' : 'العربية'}
           </UIButton>
@@ -300,6 +309,7 @@ export function TrackingScreen({
         open={!!sheet && order?.status === 'preparing'}
         onClose={() => {
           setInstallHelp(false);
+          setCopied(false);
           closeSheet();
         }}
         title={l('How should we let you know?', 'تحب ننبهك إزاي؟')}
@@ -333,26 +343,58 @@ export function TrackingScreen({
                 )}
               </UIButton>
               {installHelp && (
-                <ol className="m-0 list-decimal space-y-1 ps-5 text-sm text-[#704e41]">
-                  <li>
-                    {l(
-                      'Open this order link in Safari.',
-                      'افتح رابط الطلب ده في سفاري.',
-                    )}
-                  </li>
-                  <li>
-                    {l(
-                      'Tap Share → Add to Home Screen.',
-                      'اضغط مشاركة ← إضافة إلى الشاشة الرئيسية.',
-                    )}
-                  </li>
-                  <li>
-                    {l(
-                      'Open the new icon and tap Notify me again.',
-                      'افتح الأيقونة الجديدة واضغط نبهني تاني.',
-                    )}
-                  </li>
-                </ol>
+                <div className="grid gap-2 text-sm text-[#704e41]">
+                  <ol className="m-0 list-decimal space-y-1 ps-5">
+                    <li>
+                      {l(
+                        'Open this order link in Safari.',
+                        'افتح رابط الطلب ده في سفاري.',
+                      )}
+                    </li>
+                    <li>
+                      {l(
+                        'If Bareeq is already on your Home Screen, skip this step. Otherwise, tap Share → Add to Home Screen.',
+                        'لو بريق موجود على شاشتك الرئيسية، عدّي الخطوة دي. غير كده اضغط مشاركة ← إضافة إلى الشاشة الرئيسية.',
+                      )}
+                    </li>
+                    <li>
+                      {l(
+                        'Copy this order link, open Bareeq, then choose Open order link and paste it.',
+                        'انسخ رابط الطلب، وافتح بريق، واختار افتح رابط طلب والصق الرابط.',
+                      )}
+                    </li>
+                  </ol>
+                  {orderLink && (
+                    <>
+                      <UIButton
+                        tone="outline"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(orderLink);
+                            setCopied(true);
+                          } catch {
+                            // Manual copy remains available below.
+                          }
+                        }}
+                      >
+                        {l('Copy order link', 'انسخ رابط الطلب')}
+                      </UIButton>
+                      <input
+                        readOnly
+                        value={orderLink}
+                        onFocus={(event) => event.currentTarget.select()}
+                        aria-label={l('Order link to copy', 'رابط الطلب للنسخ')}
+                        className="w-full min-w-0 rounded border p-2"
+                        dir="ltr"
+                      />
+                      {copied && (
+                        <span role="status">
+                          {l('Order link copied.', 'تم نسخ رابط الطلب.')}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
               )}
             </>
           ) : (

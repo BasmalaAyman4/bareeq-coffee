@@ -1,10 +1,10 @@
 import { createRoot, hydrateRoot } from 'react-dom/client';
 import { App } from './app';
-import { ServerPath } from './router';
+import { basePath, ServerPath } from './router';
 import { trackingRoute } from './lib/tracking-route';
 const rawPath =
   location.hash.replace(/^#/, '') ||
-  location.pathname.replace(/^\/bareeq-coffee/, '') ||
+  location.pathname.slice(basePath().length) ||
   '/';
 const appPath = rawPath.replace(/\/index\.html$/, '').replace(/\/$/, '') || '/';
 const app = (

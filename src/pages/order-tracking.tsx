@@ -6,6 +6,7 @@ import { useI18n } from '@/i18n/i18n-provider';
 import { supabase } from '@/lib/supabase';
 import { api } from '@/services/api';
 import { trackingRoute } from '@/lib/tracking-route';
+import { trackingHref, updateActiveTracking } from '@/lib/active-tracking';
 import { orderPushCapability } from '@/lib/order-notification-capability';
 import { type PreparationStatus } from '@/features/orders/preparation';
 
@@ -61,6 +62,20 @@ export function OrderTracking() {
     refetchOnReconnect: 'always',
   });
   const { refetch, data } = query;
+  const invalidLink =
+    (query.error as { code?: string } | null)?.code === 'NOT_FOUND';
+  useEffect(() => {
+    if (!token) return;
+    if (
+      invalidLink ||
+      data?.status === 'collected' ||
+      data?.status === 'cancelled'
+    ) {
+      updateActiveTracking(token, false);
+    } else if (data?.status === 'preparing' || data?.status === 'ready') {
+      updateActiveTracking(token, true);
+    }
+  }, [token, data?.status, invalidLink]);
   const trackingEnded =
     data?.status === 'collected' ||
     data?.status === 'cancelled' ||
@@ -259,6 +274,11 @@ export function OrderTracking() {
     (query.error as { code?: string } | null)?.code === 'NOT_FOUND';
   return (
     <TrackingScreen
+      orderLink={
+        valid && data && !unavailable
+          ? location.origin + siteBase + trackingHref(token)
+          : undefined
+      }
       arabic={isArabic}
       onLanguage={() => setLanguage(isArabic ? 'en' : 'ar')}
       logo={[siteBase, 'assets', 'bareeq-logo.png'].join('/')}

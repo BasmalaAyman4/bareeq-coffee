@@ -24,7 +24,9 @@ export function App() {
   return (
     <I18nProvider>
       <BackendProvider>
-        <AppContent />
+        <CartProvider>
+          <AppContent />
+        </CartProvider>
       </BackendProvider>
     </I18nProvider>
   );
@@ -86,7 +88,7 @@ function StorefrontAndStaff({ path }: { path: string }) {
   const isStaffRoute = ['/dashboard', '/founder', '/cashier'].includes(path);
 
   return (
-    <CartProvider>
+    <>
       {isStaffRoute ? (
         renderPage()
       ) : (
@@ -95,6 +97,6 @@ function StorefrontAndStaff({ path }: { path: string }) {
           {renderPage()}
         </Shell>
       )}
-    </CartProvider>
+    </>
   );
 }

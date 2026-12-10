@@ -18,6 +18,7 @@ const introScript =
 
 export function createDocument(title, content, route) {
   const tracking = route === '/track-order';
+  const staff = ['/founder', '/cashier', '/dashboard'].includes(route);
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -26,10 +27,10 @@ export function createDocument(title, content, route) {
     <meta name="theme-color" content="#741F28">
     <title>${escapeHtml(title)} | Bareeq</title>
     <meta name="description" content="Explore Bareeq coffee, cakes and savory bites. Find us in Helwan, Mostafa Safwat Street.">
-    <link rel="manifest" href="/${tracking ? 'order-tracking' : 'manifest'}.webmanifest">
+    <link rel="manifest" href="/${staff ? 'manifest' : 'order-tracking'}.webmanifest">
     <link rel="apple-touch-icon" href="/assets/bareeq-logo.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-title" content="${tracking ? 'Bareeq' : 'Bareeq Founder'}">
+    <meta name="apple-mobile-web-app-title" content="${staff ? 'Bareeq Founder' : 'Bareeq'}">
     ${tracking || route === '/404' ? '<meta name="referrer" content="no-referrer">' : ''}
     ${tracking ? '<meta name="robots" content="noindex, nofollow">' : ''}
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">

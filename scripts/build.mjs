@@ -227,6 +227,10 @@ try {
           } else if (entry.name.endsWith('.webmanifest')) {
             source = source
               .replaceAll(
+                '"id": "/track-order/"',
+                '"id": "/bareeq-coffee/track-order/"',
+              )
+              .replaceAll(
                 '"start_url":"/founder"',
                 '"start_url":"/bareeq-coffee/founder/"',
               )

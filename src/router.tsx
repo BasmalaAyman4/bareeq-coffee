@@ -1,11 +1,21 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { trackingRoute } from '@/lib/tracking-route';
 export const ServerPath = createContext('/');
-const basePath = () =>
-  typeof window !== 'undefined' &&
-  window.location.pathname.startsWith('/bareeq-coffee')
-    ? '/bareeq-coffee'
+export function basePath() {
+  if (typeof document === 'undefined') return '';
+  const manifest = document.querySelector<HTMLLinkElement>(
+    'link[rel="manifest"]',
+  );
+  return manifest
+    ? new URL('.', manifest.href).pathname.replace(/\/$/, '')
     : '';
+}
+export function navigate(href: string) {
+  history.pushState({}, '', basePath() + href);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  window.scrollTo(0, 0);
+  document.getElementById('main')?.focus({ preventScroll: true });
+}
 export function usePathname() {
   const initial = useContext(ServerPath);
   const clientPath = () => {
@@ -41,7 +51,9 @@ export default function Link({
   ...rest
 }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
   const useHash =
-    typeof window !== 'undefined' && window.location.hash.startsWith('#/');
+    typeof window !== 'undefined' &&
+    window.location.hash.startsWith('#/') &&
+    !href.startsWith('/track-order/');
   return (
     <a
       href={
@@ -68,10 +80,7 @@ export default function Link({
           window.location.hash = href;
           return;
         }
-        history.pushState({}, '', basePath() + href);
-        window.dispatchEvent(new PopStateEvent('popstate'));
-        window.scrollTo(0, 0);
-        document.getElementById('main')?.focus({ preventScroll: true });
+        navigate(href);
       }}
     >
       {children}

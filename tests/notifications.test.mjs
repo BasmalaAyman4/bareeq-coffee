@@ -4,6 +4,65 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 
+test('storefront tracking keeps same-site active orders and rejects unrelated QR links', () => {
+  const tracking = {};
+  const storage = new Map();
+  new Function(
+    'exports',
+    'localStorage',
+    'window',
+    ts.transpileModule(fs.readFileSync('src/lib/active-tracking.ts', 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS },
+    }).outputText,
+  )(
+    tracking,
+    {
+      getItem: (key) => storage.get(key),
+      setItem: (key, value) => storage.set(key, value),
+    },
+    { dispatchEvent() {} },
+  );
+  const site = 'https://example.github.io/cafe/';
+  const first = 'a'.repeat(64);
+  const second = 'b'.repeat(64);
+  assert.equal(
+    tracking.tokenFromOrderLink(site + 'track-order/' + first, site),
+    first,
+  );
+  assert.equal(
+    tracking.tokenFromOrderLink(site + 'track-order/#' + second, site),
+    second,
+  );
+  assert.equal(
+    tracking.tokenFromOrderLink(
+      'https://other.test/cafe/track-order/' + first,
+      site,
+    ),
+    null,
+  );
+  assert.equal(
+    tracking.tokenFromOrderLink(
+      'https://example.github.io/other/track-order/' + first,
+      site,
+    ),
+    null,
+  );
+  tracking.updateActiveTracking(first, true);
+  const expiry = tracking.getActiveTracking()[0].expires;
+  tracking.updateActiveTracking(second, true);
+  tracking.updateActiveTracking(first, true);
+  assert.deepEqual(
+    tracking.getActiveTracking().map(({ token }) => token),
+    [second, first],
+  );
+  assert.equal(tracking.getActiveTracking()[1].expires, expiry);
+  tracking.updateActiveTracking(first, false);
+  assert.deepEqual(
+    tracking.getActiveTracking().map(({ token }) => token),
+    [second],
+  );
+});
+
 const capabilities = {};
 new Function(
   'exports',
@@ -40,6 +99,38 @@ test('notification setup rejects an operation that never settles and accepts a c
     ),
     /worker denied/,
   );
+});
+
+test('another order uses the existing push subscription for the same PWA scope', async () => {
+  const helpers = {};
+  const existing = { endpoint: 'https://fcm.googleapis.com/fcm/send/mock' };
+  const scope = '/cafe/';
+  const registration = {
+    active: true,
+    scope: 'https://example.test' + scope,
+    pushManager: {
+      getSubscription: async () => existing,
+      subscribe: async () =>
+        assert.fail('Existing subscription should be reused'),
+    },
+  };
+  new Function(
+    'exports',
+    'navigator',
+    ts.transpileModule(fs.readFileSync('src/lib/order-push.ts', 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS },
+    }).outputText,
+  )(helpers, {
+    serviceWorker: {
+      register: async (_script, options) => {
+        assert.equal(options.scope, scope);
+        return registration;
+      },
+    },
+  });
+  const key = Buffer.alloc(65, 4).toString('base64url');
+  assert.equal(await helpers.subscribeOrderPush(scope, key), existing);
+  assert.equal(await helpers.subscribeOrderPush(scope, key), existing);
 });
 
 test('Android supports a regular browser, Apple asks for Home Screen only when needed', () => {

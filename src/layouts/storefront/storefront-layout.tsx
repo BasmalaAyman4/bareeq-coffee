@@ -6,6 +6,7 @@ import { StorefrontFooter } from '@/layouts/storefront/storefront-footer';
 import { StorefrontHeader } from '@/layouts/storefront/storefront-header';
 import Link, { usePathname } from '@/router';
 import { type ReactNode } from 'react';
+import { ActiveOrderTracking } from '@/features/orders/components/active-tracking';
 
 export function Shell({ children }: { children: ReactNode }) {
   const tr = useCopy();
@@ -28,6 +29,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <div id="site-content">
         <StorefrontHeader path={path} count={count} />
         <main id="main" tabIndex={-1}>
+          <ActiveOrderTracking />
           {children}
         </main>
         <StorefrontFooter />
