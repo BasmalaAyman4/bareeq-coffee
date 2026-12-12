@@ -33,41 +33,42 @@ export function QrScanner() {
     };
   }, []);
 
-  const { videoRef, status, torch, toggleTorch, start } = useQrCamera(
-    (text) => {
-      const website = window.location.origin + basePath() + '/';
-      const token =
-        tokenFromOrderLink(text, website) ??
-        tokenFromOrderLink(text, site.sourceUrl);
-      if (!token) {
-        setScanFeedback(
-          l(
-            'Scan the QR code on your Bareeq receipt.',
-            'امسح كود QR الموجود على إيصال بريق.',
-          ),
-        );
-        window.clearTimeout(warningTimer.current);
-        warningTimer.current = window.setTimeout(
-          () => setScanFeedback(''),
-          2200,
-        );
-        return;
-      }
-      return () => {
-        updateActiveTracking(token, true);
-        navigate(trackingHref(token));
-      };
-    },
-  );
+  const [copied, setCopied] = useState(false);
+  const {
+    videoRef,
+    status,
+    torch,
+    toggleTorch,
+    start,
+    retry,
+    decoderStatus,
+    decoderFailure,
+    diagnostics,
+  } = useQrCamera((text) => {
+    const website = window.location.origin + basePath() + '/';
+    const token =
+      tokenFromOrderLink(text, website) ??
+      tokenFromOrderLink(text, site.sourceUrl);
+    if (!token) {
+      setScanFeedback(
+        l(
+          'Scan the QR code on your Bareeq receipt.',
+          'امسح كود QR الموجود على إيصال بريق.',
+        ),
+      );
+      window.clearTimeout(warningTimer.current);
+      warningTimer.current = window.setTimeout(() => setScanFeedback(''), 2200);
+      return;
+    }
+    return () => {
+      updateActiveTracking(token, true);
+      navigate(trackingHref(token));
+    };
+  });
 
   const failure = status.kind === 'failed' ? status.failure : undefined;
   let message = '';
-  if (failure?.phase === 'decoder') {
-    message = l(
-      'The scanner could not load. Try again.',
-      'تعذر تحميل الماسح. حاول مرة أخرى.',
-    );
-  } else if (failure?.phase === 'playback') {
+  if (failure?.phase === 'playback') {
     message = l(
       'The camera preview did not start. Try again.',
       'لم تبدأ معاينة الكاميرا. حاول مرة أخرى.',
@@ -116,6 +117,13 @@ export function QrScanner() {
         );
     }
   }
+
+  const diagnosticText = JSON.stringify(
+    { ...diagnostics, camera: status.kind, decoder: decoderStatus },
+    null,
+    2,
+  );
+  const showDiagnostics = Object.keys(diagnostics).length > 0;
 
   const features = [
     {
@@ -230,13 +238,16 @@ export function QrScanner() {
             ) : (
               <>
                 {message && (
-                  <p role="status" className="max-w-[28ch] text-sm">
+                  <p
+                    role="status"
+                    className="max-w-[28ch] text-sm !text-bareeq-ivory"
+                  >
                     {message}
                   </p>
                 )}
                 <button
                   type="button"
-                  onClick={() => void start()}
+                  onClick={() => (failure ? retry() : void start())}
                   className="min-h-10 rounded-full border-0 bg-bareeq-burgundy px-4 text-xs font-semibold text-bareeq-ivory"
                 >
                   {failure
@@ -245,6 +256,21 @@ export function QrScanner() {
                 </button>
               </>
             )}
+          </div>
+        )}
+
+        {decoderFailure && status.kind === 'active' && (
+          <div className="absolute inset-x-3 bottom-3 z-20 flex flex-wrap items-center justify-center gap-2 rounded-xl bg-bareeq-espresso/90 px-3 py-2 text-center">
+            <p role="status" className="!m-0 text-xs !text-bareeq-ivory">
+              {l('QR reading paused.', 'توقفت قراءة الكود.')}
+            </p>
+            <button
+              type="button"
+              onClick={retry}
+              className="min-h-9 rounded-full border-0 bg-bareeq-burgundy px-3 text-xs font-semibold !text-bareeq-ivory"
+            >
+              {l('Try again', 'حاول مرة أخرى')}
+            </button>
           </div>
         )}
 
@@ -294,6 +320,39 @@ export function QrScanner() {
             </Link>
           ))}
         </div>
+      )}
+      {showDiagnostics && (
+        <aside className="mt-4 rounded-xl border border-solid border-bareeq-blush p-3 text-sm">
+          <button
+            type="button"
+            className="button outline text-xs"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(diagnosticText);
+                setCopied(true);
+              } catch {
+                document.getElementById('scanner-diagnostics')?.focus();
+                const field = document.getElementById(
+                  'scanner-diagnostics',
+                ) as HTMLTextAreaElement | null;
+                field?.select();
+              }
+            }}
+          >
+            {copied
+              ? l('Copied', 'تم النسخ')
+              : l('Copy Diagnostics', 'نسخ التشخيص')}
+          </button>
+          <textarea
+            id="scanner-diagnostics"
+            readOnly
+            dir="ltr"
+            rows={10}
+            value={diagnosticText}
+            aria-label={l('Scanner diagnostics', 'تشخيص الماسح')}
+            className="mt-2 w-full text-xs"
+          />
+        </aside>
       )}
     </section>
   );

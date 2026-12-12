@@ -32,7 +32,13 @@ export function Shell({ children }: { children: ReactNode }) {
           {path !== '/scan' && <ActiveOrderTracking />}
           {children}
         </main>
-        <StorefrontFooter />
+        {path === '/scan' ? (
+          <div className="hidden md:block">
+            <StorefrontFooter />
+          </div>
+        ) : (
+          <StorefrontFooter />
+        )}
         <MobileNavigation activeTab={activeTab} count={count} />
       </div>
       <div

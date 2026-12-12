@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { basePath } from '@/router';
+import { decodeQrImageData } from '@/lib/qr-decoder';
 
 declare const __ASSET_VERSION__: string;
-type Decoder = typeof import('@/lib/qr-decoder');
 type Phase = 'camera' | 'playback' | 'decoder';
 type Failure = { phase: Phase; name: string; message: string };
 type CameraRun = {
@@ -15,18 +14,7 @@ type Status =
   | { kind: 'idle' | 'starting' | 'active' }
   | { kind: 'failed'; failure: Failure };
 
-let decoderPromise: Promise<Decoder> | undefined;
 let cameraRequest: Promise<MediaStream> | undefined;
-
-function loadDecoder() {
-  const url = `${basePath()}/assets/qr-decoder.js?v=${__ASSET_VERSION__}`;
-  return (decoderPromise ??= (import(url) as Promise<Decoder>).catch(
-    (error) => {
-      decoderPromise = undefined;
-      throw error;
-    },
-  ));
-}
 
 function release(stream?: MediaStream) {
   stream?.getTracks().forEach((track) => track.stop());
@@ -104,6 +92,13 @@ export function useQrCamera(
   const runRef = useRef<CameraRun | undefined>(undefined);
   const completed = useRef(false);
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
+  const [decoderStatus, setDecoderStatus] = useState<
+    'waiting' | 'loading' | 'ready' | 'failed'
+  >('waiting');
+  const [decoderFailure, setDecoderFailure] = useState<Failure>();
+  const [diagnostics, setDiagnostics] = useState<
+    Record<string, string | boolean | number>
+  >({});
   const [torch, setTorch] = useState({ supported: false, on: false });
 
   const stop = useCallback(() => {
@@ -127,6 +122,41 @@ export function useQrCamera(
     };
     const { signal } = run.abort;
     runRef.current = run;
+    const debug =
+      new URLSearchParams(location.search).get('scannerDebug') === '1';
+    const trace = (
+      stage: string,
+      detail: Record<string, string | boolean | number> = {},
+    ) => {
+      if (!debug) return;
+      setDiagnostics((previous) => ({
+        ...previous,
+        ...detail,
+        stage,
+        streamActive: run.stream?.active ?? false,
+        tracks:
+          run.stream
+            ?.getVideoTracks()
+            .map((track) => track.readyState)
+            .join(', ') || 'none',
+        attached: Boolean(video.srcObject),
+        videoReadyState: video.readyState,
+        width: video.videoWidth,
+        height: video.videoHeight,
+        playing: !video.paused,
+      }));
+    };
+    if (debug)
+      setDiagnostics({
+        browser: navigator.userAgent,
+        platform: navigator.platform,
+        secureContext: window.isSecureContext,
+        build: __ASSET_VERSION__,
+        permission: 'pending',
+      });
+    setDecoderStatus('waiting');
+    setDecoderFailure(undefined);
+    trace('requesting camera', { videoMounted: video.isConnected });
     let phase: Phase = 'camera';
     setStatus({ kind: 'starting' });
     setTorch({ supported: false, on: false });
@@ -137,9 +167,25 @@ export function useQrCamera(
       const failure = {
         phase,
         name: details?.name ?? 'Error',
-        message: details?.message ?? String(error),
+        message: (details?.message ?? String(error)).replace(
+          /https?:\/\/[^\s]*|[a-f0-9]{64}/gi,
+          '[redacted]',
+        ),
       };
       console.warn('Bareeq QR scanner', failure);
+      trace(phase + ' failure', {
+        errorName: failure.name,
+        errorMessage: failure.message,
+        ...(phase === 'camera' &&
+        ['NotAllowedError', 'PermissionDeniedError'].includes(failure.name)
+          ? { permission: 'denied' }
+          : {}),
+      });
+      if (phase === 'decoder') {
+        setDecoderStatus('failed');
+        setDecoderFailure(failure);
+        return;
+      }
       stop();
       setTorch({ supported: false, on: false });
       setStatus({ kind: 'failed', failure });
@@ -162,6 +208,7 @@ export function useQrCamera(
         return;
       }
       run.stream = stream;
+      trace('stream acquired', { permission: 'granted' });
       const track = stream.getVideoTracks()[0];
       if (!track || track.readyState !== 'live')
         throw new DOMException('No live video track.', 'NotFoundError');
@@ -179,7 +226,13 @@ export function useQrCamera(
       phase = 'playback';
       video.muted = true;
       video.playsInline = true;
+      video.addEventListener(
+        'loadedmetadata',
+        () => trace('metadata loaded', { metadataLoaded: true }),
+        { signal },
+      );
       video.srcObject = stream;
+      trace('stream attached');
       try {
         await video.play();
       } catch (error) {
@@ -202,9 +255,11 @@ export function useQrCamera(
           };
         });
       }
+      trace('play resolved', { playResolved: true });
       await waitForFrame(video, signal);
       if (signal.aborted) return;
       setStatus({ kind: 'active' });
+      trace('preview ready', { firstFrameReady: true });
       // Torch support is optional and must never block preview playback.
       try {
         const capabilities = track.getCapabilities?.() as
@@ -215,11 +270,14 @@ export function useQrCamera(
       }
 
       phase = 'decoder';
-      const decoder = await loadDecoder();
+      setDecoderStatus('loading');
+      trace('initializing bundled decoder');
       if (signal.aborted) return;
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) throw new Error('Canvas decoding is unavailable.');
+      setDecoderStatus('ready');
+      trace('decode loop started');
       let frames = 0;
       const scan = () => {
         if (signal.aborted || document.hidden) return;
@@ -242,7 +300,7 @@ export function useQrCamera(
               target,
             );
             const pixels = ctx.getImageData(0, 0, target, target);
-            const text = decoder.decodeQrImageData(
+            const text = decodeQrImageData(
               pixels.data,
               target,
               target,
@@ -309,5 +367,19 @@ export function useQrCamera(
     }
   }
 
-  return { videoRef, status, start, torch, toggleTorch };
+  const retry = () => {
+    stop();
+    void start();
+  };
+  return {
+    videoRef,
+    status,
+    decoderStatus,
+    decoderFailure,
+    diagnostics,
+    start,
+    retry,
+    torch,
+    toggleTorch,
+  };
 }
