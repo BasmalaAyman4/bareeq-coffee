@@ -7,7 +7,7 @@ import {
   tokenFromOrderLink,
   getActiveTracking,
   trackingHref,
-  updateActiveTracking,
+  scanTrackingHref,
 } from '@/lib/active-tracking';
 import Link, { basePath, navigate } from '@/router';
 import { useQrCamera } from './use-qr-camera';
@@ -61,8 +61,7 @@ export function QrScanner() {
       return;
     }
     return () => {
-      updateActiveTracking(token, true);
-      navigate(trackingHref(token));
+      navigate(scanTrackingHref(token));
     };
   });
 

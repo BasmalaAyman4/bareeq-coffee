@@ -56,6 +56,16 @@ test('storefront tracking keeps same-site active orders and rejects unrelated QR
     [second, first],
   );
   assert.equal(tracking.getActiveTracking()[1].expires, expiry);
+  tracking.rememberOrderNumber(first, '024');
+  tracking.updateActiveTracking(first, true, true);
+  assert.deepEqual(
+    tracking.getActiveTracking().map(({ token }) => token),
+    [first, second],
+  );
+  assert.equal(tracking.getActiveTracking()[0].expires, expiry);
+  assert.equal(tracking.getActiveTracking()[0].number, '24');
+  assert.equal(tracking.scanTrackingHref(first), '/scan/#' + first);
+  assert.equal(tracking.trackingHref(first), '/track-order/#' + first);
   tracking.updateActiveTracking(first, false);
   assert.deepEqual(
     tracking.getActiveTracking().map(({ token }) => token),

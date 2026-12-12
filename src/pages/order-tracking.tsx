@@ -6,6 +6,7 @@ import { useI18n } from '@/i18n/i18n-provider';
 import { supabase } from '@/lib/supabase';
 import { api } from '@/services/api';
 import { trackingRoute } from '@/lib/tracking-route';
+import { basePath } from '@/router';
 import {
   normalizeOrderNumberInput,
   rememberOrderNumber,
@@ -34,8 +35,8 @@ type Tracking = {
   publicKey?: string;
 };
 
-export function OrderTracking() {
-  const { isArabic, setLanguage } = useI18n();
+export function OrderTracking({ storedToken }: { storedToken?: string }) {
+  const { isArabic } = useI18n();
   const [token, setToken] = useState<string | null>(null);
   const [manualNumber, setManualNumber] = useState<string | null>(null);
   const [routeReady, setRouteReady] = useState(false);
@@ -65,6 +66,7 @@ export function OrderTracking() {
         ? api<Tracking>('buzzer_track', { token })
         : api<Tracking>('buzzer_track_number', { number: manualNumber }),
     retry: false,
+    refetchOnMount: 'always',
     refetchInterval: (state) => {
       const status = state.state.data?.status;
       return status === 'collected' ||
@@ -90,7 +92,7 @@ export function OrderTracking() {
     ) {
       updateActiveTracking(token, false);
     } else if (data?.status === 'preparing' || data?.status === 'ready') {
-      updateActiveTracking(token, true);
+      updateActiveTracking(token, true, true);
       if (data.number !== undefined) rememberOrderNumber(token, data.number);
     }
   }, [token, validToken, data?.status, data?.number, invalidLink]);
@@ -105,15 +107,13 @@ export function OrderTracking() {
   }, [isArabic]);
   useEffect(() => {
     const change = () => {
-      const pathToken = trackingRoute(location.pathname)?.[2];
+      const pathToken = storedToken ?? trackingRoute(location.pathname)?.[2];
       const hash = location.hash.slice(1);
       if (pathToken) {
         setToken(pathToken);
         setManualNumber(null);
       } else if (hash.startsWith('number=')) {
-        const parsed = normalizeOrderNumberInput(
-          decodeURIComponent(hash.slice('number='.length)),
-        );
+        const parsed = normalizeOrderNumberInput(hash.slice('number='.length));
         setToken(null);
         setManualNumber(parsed ?? '');
       } else {
@@ -131,7 +131,7 @@ export function OrderTracking() {
       window.removeEventListener('hashchange', change);
       window.removeEventListener('popstate', change);
     };
-  }, []);
+  }, [storedToken]);
   useEffect(() => {
     if (!validToken || !token || trackingEnded || !crypto.subtle) return;
     let cancelled = false;
@@ -203,10 +203,7 @@ export function OrderTracking() {
     navigator.vibrate?.(150);
   }, [data, sound, activeKey, backgroundEnabled]);
 
-  const siteBase =
-    typeof location === 'undefined'
-      ? ''
-      : (trackingRoute(location.pathname)?.[1] ?? '');
+  const siteBase = basePath();
   async function enableSound() {
     if (!data?.sound) return false;
     try {
@@ -315,8 +312,6 @@ export function OrderTracking() {
           : undefined
       }
       arabic={isArabic}
-      onLanguage={() => setLanguage(isArabic ? 'en' : 'ar')}
-      logo={[siteBase, 'assets', 'bareeq-logo.png'].join('/')}
       order={unavailable ? undefined : data}
       unavailable={unavailable}
       connectionError={query.isError}

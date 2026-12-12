@@ -11,6 +11,10 @@ export function trackingHref(token: string) {
   return '/track-order/#' + token;
 }
 
+export function scanTrackingHref(token: string) {
+  return '/scan/#' + token;
+}
+
 export function trackingNumberHref(orderNumber: string) {
   return '/track-order/#number=' + encodeURIComponent(orderNumber);
 }
@@ -128,15 +132,23 @@ export function findCachedTokenByOrderNumber(
   return match?.token ?? null;
 }
 
-export function updateActiveTracking(token: string, active: boolean) {
+export function updateActiveTracking(
+  token: string,
+  active: boolean,
+  prioritize = false,
+) {
   if (!tokenPattern.test(token)) return;
   try {
     const existing = getActiveTracking();
     const previous = existing.find((item) => item.token === token);
-    if (!!previous === active) return;
+    if (
+      !!previous === active &&
+      (!active || !prioritize || existing[0] === previous)
+    )
+      return;
     const others = existing.filter((item) => item.token !== token);
     const next = active
-      ? [{ token, expires: Date.now() + retention }, ...others]
+      ? [previous ?? { token, expires: Date.now() + retention }, ...others]
       : others;
     localStorage.setItem(storageKey, JSON.stringify(next.slice(0, 5)));
     window.dispatchEvent(new Event('bareeq:tracking'));

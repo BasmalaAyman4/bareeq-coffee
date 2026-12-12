@@ -15,8 +15,10 @@ export function Shell({ children }: { children: ReactNode }) {
   const { cart, notice } = useCart();
   const count = cart.reduce((n, l) => n + l.quantity, 0);
   const isMenuRoute = ['/menu', '/cakes', '/savory'].includes(path);
-  const activeTab =
-    isMenuRoute || path.startsWith('/product/')
+  const scanRoute = path === '/scan' || path === '/track-order';
+  const activeTab = scanRoute
+    ? '/scan'
+    : isMenuRoute || path.startsWith('/product/')
       ? '/menu'
       : path === '/checkout'
         ? '/cart'
@@ -29,10 +31,10 @@ export function Shell({ children }: { children: ReactNode }) {
       <div id="site-content">
         <StorefrontHeader path={path} count={count} />
         <main id="main" tabIndex={-1}>
-          {path !== '/scan' && <ActiveOrderTracking />}
+          {!scanRoute && <ActiveOrderTracking />}
           {children}
         </main>
-        {path === '/scan' ? (
+        {scanRoute ? (
           <div className="hidden md:block">
             <StorefrontFooter />
           </div>

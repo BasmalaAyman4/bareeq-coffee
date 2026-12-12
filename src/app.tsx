@@ -19,7 +19,6 @@ import { I18nProvider } from './i18n/i18n-provider';
 
 import { FounderPage } from './pages/founder';
 import { CashierPage } from './pages/cashier';
-import { OrderTracking } from './pages/order-tracking';
 
 export function App() {
   return (
@@ -35,7 +34,6 @@ export function App() {
 function AppContent() {
   const rawPath = usePathname();
   const path = rawPath.replace(/\/index\.html$/, '').replace(/\/$/, '') || '/';
-  if (path === '/track-order') return <OrderTracking />;
   return <StorefrontAndStaff path={path} />;
 }
 function StorefrontAndStaff({ path }: { path: string }) {
@@ -74,7 +72,8 @@ function StorefrontAndStaff({ path }: { path: string }) {
       case '/checkout':
         return <CartPage key="checkout" checkout />;
       case '/scan':
-        return <ScanPage />;
+      case '/track-order':
+        return <ScanPage key={path} direct={path === '/track-order'} />;
       default:
         return path.startsWith('/product/') && menu.isPending ? (
           <div className="wrap page-content" role="status">
@@ -96,7 +95,7 @@ function StorefrontAndStaff({ path }: { path: string }) {
         renderPage()
       ) : (
         <Shell>
-          {path !== '/' && <MenuStatus />}
+          {!['/', '/scan', '/track-order'].includes(path) && <MenuStatus />}
           {renderPage()}
         </Shell>
       )}

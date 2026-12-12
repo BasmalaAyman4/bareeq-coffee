@@ -76,7 +76,6 @@ const steps = [
 type Props = {
   orderLink?: string;
   arabic: boolean;
-  logo: string;
   order?: {
     number: number | string;
     status: PreparationStatus;
@@ -88,7 +87,6 @@ type Props = {
   notice: NotificationState;
   sound: boolean;
   sheet: 'apple' | 'embedded' | null;
-  onLanguage(): void;
   reconnect(): void;
   notify(): void;
   enableSound(): void;
@@ -98,14 +96,12 @@ type Props = {
 export function TrackingScreen({
   orderLink,
   arabic,
-  logo,
   order,
   unavailable,
   connectionError,
   notice,
   sound,
   sheet,
-  onLanguage,
   reconnect,
   notify,
   enableSound,
@@ -173,26 +169,15 @@ export function TrackingScreen({
   const active = steps.findIndex(({ status }) => status === order?.status);
   const dir = arabic ? 'rtl' : 'ltr';
   return (
-    <main
+    <section
       dir={dir}
-      className="min-h-[100dvh] bg-bareeq-cream text-bareeq-burgundy"
+      className="bg-bareeq-cream text-bareeq-burgundy"
       style={{
         padding:
-          'max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left))',
+          '12px max(14px, env(safe-area-inset-right)) 18px max(14px, env(safe-area-inset-left))',
       }}
     >
       <div className="mx-auto w-full min-w-0 max-w-[420px]">
-        <header className="mb-3 flex items-center justify-between border-b border-bareeq-burgundy/10 pb-2">
-          <Link
-            href="/"
-            aria-label={l('Bareeq homepage', 'الصفحة الرئيسية لبريق')}
-          >
-            <img className="h-11 w-11 object-contain" src={logo} alt="Bareeq" />
-          </Link>
-          <UIButton tone="outline" size="sm" onClick={onLanguage}>
-            {arabic ? 'English' : 'العربية'}
-          </UIButton>
-        </header>
         {unavailable ? (
           <p role="alert" className="py-10 text-center">
             {l(
@@ -301,13 +286,13 @@ export function TrackingScreen({
             {l('Loading your order…', 'بنحمّل طلبك…')}
           </p>
         )}
-        <div className="mt-5 flex justify-center md:hidden">
+        <div className="mt-4 flex justify-center">
           <Link
-            href="/scan"
+            href="/scan/?camera=1"
             className="inline-flex min-h-10 items-center gap-2 rounded-full border border-bareeq-burgundy/20 bg-white/80 px-4 text-xs font-semibold text-bareeq-burgundy transition hover:bg-white"
           >
             <QrCode size={15} aria-hidden />
-            {l('Scan another receipt', 'امسح كود طلب آخر')}
+            {l('Scan another order', 'امسح كود طلب آخر')}
           </Link>
         </div>
       </div>
@@ -416,6 +401,6 @@ export function TrackingScreen({
           )}
         </div>
       </Dialog>
-    </main>
+    </section>
   );
 }
