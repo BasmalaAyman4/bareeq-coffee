@@ -39,8 +39,25 @@ test('delivery requires a full address and accepts a trimmed address', () => {
       ...order(),
       fulfillment: 'delivery',
       address: '  10 Test Street, apartment 2  ',
+      delivery_zone_id: order().branch_id,
     }).address,
     '10 Test Street, apartment 2',
+  );
+});
+test('delivery requires a valid zone id and collection rejects it', () => {
+  const delivery = {
+    ...order(),
+    fulfillment: 'delivery',
+    address: '10 Test Street',
+  };
+  assert.throws(() => checkout(delivery), /DELIVERY_ZONE_REQUIRED/);
+  assert.throws(
+    () => checkout({ ...delivery, delivery_zone_id: 'invalid' }),
+    /INVALID_ID/,
+  );
+  assert.throws(
+    () => checkout({ ...order(), delivery_zone_id: order().branch_id }),
+    /INVALID_DELIVERY_ZONE/,
   );
 });
 test('collection does not require an address and cashier cannot submit delivery', () => {

@@ -4,6 +4,22 @@ import { PENDING, secret } from '@/features/checkout/model';
 import { api } from '@/services/api';
 import { checkoutErrors, normalizePhone } from '../validation';
 import { useEffect, useRef, useState } from 'react';
+type DeliveryZone = {
+  id: string;
+  name_en: string;
+  name_ar: string;
+  governorate_id: string;
+  governorate_en: string;
+  governorate_ar: string;
+  fee_minor: number;
+  minimum_minor: number;
+};
+type PaymentMethods = {
+  cash: boolean;
+  instapay: boolean;
+  zones: DeliveryZone[];
+};
+
 export function useCheckout({
   checkout = false,
   staff = false,
@@ -52,17 +68,17 @@ export function useCheckout({
   const selectedBranch = branch || menu.data?.branches[0]?.id || '';
   const methodKey = selectedBranch + ':' + fulfillment;
   const hasItems = cart.length > 0;
-  const [methodAvailability, setMethodAvailability] = useState<{
-    key: string;
-    cash: boolean;
-    instapay: boolean;
-  } | null>(null);
+  const [governorate, setGovernorate] = useState('');
+  const [zoneId, setZoneId] = useState('');
+  const [methodAvailability, setMethodAvailability] = useState<
+    (PaymentMethods & { key: string; failed?: boolean }) | null
+  >(null);
   const paymentMethods =
     methodAvailability?.key === methodKey ? methodAvailability : null;
   useEffect(() => {
     if (!hasItems || staff || !selectedBranch) return;
     let current = true;
-    void api<{ cash: boolean; instapay: boolean }>('checkout_methods', {
+    void api<PaymentMethods>('checkout_methods', {
       branch_id: selectedBranch,
       fulfillment,
     }).then(
@@ -75,6 +91,8 @@ export function useCheckout({
             key: methodKey,
             cash: false,
             instapay: false,
+            zones: [],
+            failed: true,
           });
       },
     );
@@ -123,13 +141,36 @@ export function useCheckout({
       (l) =>
         l.product?.available && (l.product.price !== null || !!l.variant_id),
     );
-  const deliveryMinor = !staff && fulfillment === 'delivery' ? 3000 : 0;
+  const zones = paymentMethods?.zones ?? [];
+  const governors = Array.from(
+    new Map(zones.map((zone) => [zone.governorate_id, zone])).values(),
+  );
+  const selectedGovernorate = governors.some(
+    (zone) => zone.governorate_id === governorate,
+  )
+    ? governorate
+    : governors.length === 1
+      ? governors[0].governorate_id
+      : '';
+  const availableZones = zones.filter(
+    (zone) => zone.governorate_id === selectedGovernorate,
+  );
+  const selectedZone =
+    fulfillment === 'delivery'
+      ? availableZones.find((zone) => zone.id === zoneId)
+      : undefined;
+  const deliveryReady =
+    fulfillment !== 'delivery' ||
+    (!!selectedZone && subtotal >= selectedZone.minimum_minor);
+  const deliveryMinor = selectedZone?.fee_minor ?? 0;
   const estimatedTotal = subtotal + deliveryMinor;
   const payload = () => ({
     branch_id: selectedBranch,
     source: staff ? 'cashier' : 'web',
     fulfillment,
-    ...(fulfillment === 'delivery' ? { address: address.trim() } : {}),
+    ...(fulfillment === 'delivery'
+      ? { address: address.trim(), delivery_zone_id: selectedZone?.id }
+      : {}),
     customer_name: name.trim(),
     phone: normalizePhone(phone),
     notes: notes.trim(),
@@ -205,6 +246,8 @@ export function useCheckout({
   function place() {
     return run(async () => {
       if (!validateDetails()) return;
+      if (fulfillment === 'delivery' && !deliveryReady)
+        throw new Error('DELIVERY_ZONE_REQUIRED');
       if (!canOrder || !quote)
         throw new Error('Review your current order total first.');
       await persistAndSubmit(quote);
@@ -244,6 +287,20 @@ export function useCheckout({
     method,
     setMethod,
     paymentMethods,
+    governors,
+    availableZones,
+    selectedGovernorate,
+    selectedZone,
+    deliveryReady,
+    selectGovernorate(value: string) {
+      setGovernorate(value);
+      setZoneId('');
+      setQuote(null);
+    },
+    selectDeliveryZone(value: string) {
+      setZoneId(value);
+      setQuote(null);
+    },
     fulfillment,
     setFulfillment,
     quote,

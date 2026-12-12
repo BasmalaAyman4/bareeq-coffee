@@ -100,6 +100,7 @@ test('POS cards show accepted cart quantities and disable unavailable additions'
 function fixture(createFails = false) {
   const values = [];
   let cursor = 0;
+  let paymentEffect;
   let cleared = 0;
   const calls = [];
   const requests = [];
@@ -136,7 +137,9 @@ function fixture(createFails = false) {
         const index = cursor++;
         return (values[index] ??= { current: initial });
       },
-      useEffect: () => {},
+      useEffect: (effect, dependencies) => {
+        if (dependencies?.length === 5) paymentEffect = effect;
+      },
     },
     '@/features/cart/hooks/use-cart': {
       useCart: () => ({
@@ -173,6 +176,19 @@ function fixture(createFails = false) {
     },
     '@/services/api': {
       api: async (action, body) => {
+        if (action === 'checkout_methods')
+          return {
+            cash: true,
+            instapay: true,
+            zones: [
+              {
+                id: 'helwan',
+                governorate_id: 'cairo',
+                fee_minor: 2500,
+                minimum_minor: 0,
+              },
+            ],
+          };
         calls.push(action);
         requests.push({ action, body });
         if (action === 'quote') return { quote_hash: 'test-quote' };
@@ -197,6 +213,11 @@ function fixture(createFails = false) {
     requests,
     storage,
     cleared: () => cleared,
+    async loadPaymentMethods() {
+      render();
+      paymentEffect();
+      await Promise.resolve();
+    },
     recover: () => {
       shouldFail = false;
     },
@@ -257,16 +278,19 @@ test('invalid details produce field errors without sending an order or a page-wi
   f.render().setPhone('01018652532');
   assert.equal(f.render().fieldErrors.phone, undefined);
 });
-test('delivery adds exactly EGP 30 and changing to collection removes the fee and address', () => {
+test('delivery uses the configured zone fee and collection clears the fee and address', async () => {
   const f = fixture();
   assert.equal(f.render().estimatedTotal, 1000);
   f.render().setFulfillment('delivery');
+  await f.loadPaymentMethods();
+  f.render().selectDeliveryZone('helwan');
   f.render().setAddress('  10 Test Street  ');
   f.render().setNotes('Leave at reception');
-  assert.equal(f.render().deliveryMinor, 3000);
-  assert.equal(f.render().estimatedTotal, 4000);
+  assert.equal(f.render().deliveryMinor, 2500);
+  assert.equal(f.render().estimatedTotal, 3500);
   assert.equal(f.render().payload().address, '10 Test Street');
   assert.equal(f.render().payload().notes, 'Leave at reception');
+  assert.equal(f.render().payload().delivery_zone_id, 'helwan');
   assert.equal(f.render().payload().delivery_minor, undefined);
   f.render().setFulfillment('takeaway');
   assert.equal(f.render().estimatedTotal, 1000);
@@ -275,7 +299,10 @@ test('delivery adds exactly EGP 30 and changing to collection removes the fee an
 test('delivery address stays in the saved order for safe retries', async () => {
   const f = fixture();
   f.render().setFulfillment('delivery');
+  await f.loadPaymentMethods();
+  f.render().selectDeliveryZone('helwan');
   f.render().setAddress('10 Test Street, apartment 2');
+  f.render().setQuote({ quote_hash: 'test-quote' });
   await f.render().place();
   assert.equal(
     JSON.parse(f.storage.get('pending')).order.address,

@@ -45,6 +45,7 @@ export function checkout(value) {
       'customer_name',
       'phone',
       'address',
+      'delivery_zone_id',
       'notes',
       'payment_method',
       'quote_hash',
@@ -99,10 +100,15 @@ export function checkout(value) {
     )
       throw new Error('INVALID_ADDRESS');
     value.address = value.address.trim();
+    if (value.delivery_zone_id == null)
+      throw new Error('DELIVERY_ZONE_REQUIRED');
+    uuid(value.delivery_zone_id);
   } else if (value.address !== undefined) {
     text(value.address, 300);
     if (value.address.trim()) throw new Error('INVALID_ADDRESS');
   }
+  if (value.fulfillment !== 'delivery' && value.delivery_zone_id !== undefined)
+    throw new Error('INVALID_DELIVERY_ZONE');
   text(value.notes ?? '', 500);
   if (
     value.quote_hash !== undefined &&

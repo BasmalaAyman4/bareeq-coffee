@@ -29,6 +29,7 @@ type Row = {
   business_hours?: string;
   delivery_enabled?: boolean;
   pickup_enabled?: boolean;
+  instapay_on_collection?: boolean;
   dine_in_enabled?: boolean;
   governorate_id?: string;
   fee_minor?: number;
@@ -94,6 +95,7 @@ export function OperationsConfig({
         name_ar: '',
         active: true,
         pickup_enabled: true,
+        instapay_on_collection: false,
         dine_in_enabled: true,
         branch_ids: [],
       },
@@ -149,7 +151,12 @@ export function OperationsConfig({
     </Field>
   );
   const toggle = (
-    key: 'active' | 'delivery_enabled' | 'pickup_enabled' | 'dine_in_enabled',
+    key:
+      | 'active'
+      | 'delivery_enabled'
+      | 'pickup_enabled'
+      | 'dine_in_enabled'
+      | 'instapay_on_collection',
     ar: string,
     en: string,
   ) => (
@@ -334,6 +341,11 @@ export function OperationsConfig({
                 {field('business_hours', 'ساعات العمل', 'Business hours')}
                 {toggle('delivery_enabled', 'التوصيل', 'Delivery')}
                 {toggle('pickup_enabled', 'الاستلام', 'Pickup')}
+                {toggle(
+                  'instapay_on_collection',
+                  'إنستا باي عند الاستلام',
+                  'InstaPay on collection',
+                )}
                 {toggle('dine_in_enabled', 'داخل الفرع', 'Dine-in')}
               </>
             )}

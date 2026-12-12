@@ -11,6 +11,8 @@ export function OrderSummary({
   quantity,
   setQuote,
   quote,
+  fulfillment,
+  selectedZone,
   subtotal,
   canOrder,
   deliveryMinor,
@@ -22,6 +24,8 @@ export function OrderSummary({
   | 'quantity'
   | 'setQuote'
   | 'quote'
+  | 'fulfillment'
+  | 'selectedZone'
   | 'subtotal'
   | 'canOrder'
   | 'deliveryMinor'
@@ -75,7 +79,9 @@ export function OrderSummary({
             <dt>{isArabic ? 'رسوم التوصيل' : 'Delivery fee'}</dt>
             <dd className="m-0 font-semibold text-bareeq-wine">
               <bdi dir="ltr">
-                {formatCurrency(activeDeliveryMinor / 100, currency, 'en')}
+                {fulfillment === 'delivery' && !selectedZone && !quote
+                  ? '—'
+                  : formatCurrency(activeDeliveryMinor / 100, currency, 'en')}
               </bdi>
             </dd>
           </div>

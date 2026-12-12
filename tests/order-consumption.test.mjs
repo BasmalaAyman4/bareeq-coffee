@@ -2393,6 +2393,7 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
     },
   );
   await migration('20261212221500_instapay_on_collection.sql');
+  await migration('20261212221501_collection_payment_and_delivery_zones.sql');
   await t.test(
     'collection checkout creates no InstaPay payment until authorized collection',
     async () => {
@@ -2462,7 +2463,7 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
         { branch_id: ids.branch, fulfillment: 'takeaway' },
         false,
       );
-      assert.deepEqual(setup, { cash: true, instapay: true });
+      assert.deepEqual(setup, { cash: true, instapay: true, zones: [] });
       const quote = await edge('quote', { order: base }, false);
       assert.equal(quote.instapay_details, undefined);
       const request = {
@@ -2557,41 +2558,112 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
         'unpaid',
       );
 
-      await db.query(
-        'update public.branch_profiles set delivery_enabled=true where branch_id=$1',
-        [ids.branch2],
+      const deliveryMethods = await edge(
+        'checkout_methods',
+        { branch_id: ids.branch, fulfillment: 'delivery' },
+        false,
       );
+      assert.equal(deliveryMethods.instapay, true);
+      assert.equal(
+        (
+          await edge(
+            'checkout_methods',
+            { branch_id: ids.branch, fulfillment: 'dine_in' },
+            false,
+          )
+        ).instapay,
+        true,
+      );
+      const zone = deliveryMethods.zones.find(
+        (option) => option.name_en === 'Test zone',
+      );
+      assert.equal(Number(zone.fee_minor), 2500);
       const delivery = {
         ...base,
-        branch_id: ids.branch2,
         fulfillment: 'delivery',
         address: '10 Test Street',
-        items: [{ ...base.items[0], product_id: 'untracked' }],
+        delivery_zone_id: zone.id,
       };
+      const databaseQuote = await asRole('service_role', null, () =>
+        rpc('bareeq_quote', [JSON.stringify(delivery)]),
+      );
       const deliveryQuote = await edge('quote', { order: delivery }, false);
-      assert.equal(Number(deliveryQuote.delivery_minor), 3000);
+      assert.deepEqual(deliveryQuote, databaseQuote);
+      assert.equal(Number(deliveryQuote.delivery_minor), 2500);
+      await assert.rejects(
+        edge(
+          'quote',
+          { order: { ...delivery, delivery_zone_id: crypto.randomUUID() } },
+          false,
+        ),
+        /DELIVERY_ZONE_UNAVAILABLE/,
+      );
+      await db.query(
+        'update public.delivery_zones set minimum_minor=10001 where id=$1',
+        [zone.id],
+      );
+      await assert.rejects(
+        edge('quote', { order: delivery }, false),
+        /DELIVERY_MINIMUM_NOT_MET/,
+      );
+      await db.query(
+        'update public.delivery_zones set minimum_minor=$2 where id=$1',
+        [zone.id, zone.minimum_minor],
+      );
+      await db.query(
+        'update public.delivery_zones set fee_minor=2700,version=version+1 where id=$1',
+        [zone.id],
+      );
+      const deliveryRequest = {
+        order: { ...delivery, quote_hash: deliveryQuote.quote_hash },
+        key: crypto.randomUUID(),
+        token: 'c'.repeat(64),
+      };
+      const requote = await edge('create', deliveryRequest, false);
+      assert.equal(requote.price_changed, true);
+      assert.equal(Number(requote.quote.delivery_minor), 2700);
       const deliveryOrder = await edge(
         'create',
         {
-          order: { ...delivery, quote_hash: deliveryQuote.quote_hash },
-          key: crypto.randomUUID(),
-          token: 'c'.repeat(64),
+          ...deliveryRequest,
+          order: { ...delivery, quote_hash: requote.quote.quote_hash },
         },
         false,
       );
       assert.equal(deliveryOrder.status, 'new');
       assert.equal(deliveryOrder.payment_method, 'instapay');
-      await assert.rejects(
-        edge('collect_payment', { id: deliveryOrder.id }),
-        /FORBIDDEN/,
+      assert.equal(deliveryOrder.delivery_zone_snapshot.zone_id, zone.id);
+      assert.equal(Number(deliveryOrder.delivery_minor), 2700);
+      const config = await asRole('authenticated', ids.owner, () =>
+        rpc('operations_config', [org]),
       );
-      await db.query(
-        'delete from private.suspended_checkout_payment_details where branch_id=$1',
-        [ids.branch2],
+      const branch = config.branches.find(
+        (row) => row.branch_id === ids.branch,
+      );
+      await asRole('authenticated', ids.owner, () =>
+        rpc('operations_save', [
+          org,
+          'branch',
+          JSON.stringify({
+            ...branch,
+            id: ids.branch,
+            instapay_on_collection: false,
+          }),
+        ]),
       );
       await assert.rejects(
         edge('quote', { order: delivery }, false),
         /PAYMENT_METHOD_UNAVAILABLE/,
+      );
+      assert.equal(
+        (
+          await edge(
+            'checkout_methods',
+            { branch_id: ids.branch, fulfillment: 'takeaway' },
+            false,
+          )
+        ).cash,
+        true,
       );
     },
   );

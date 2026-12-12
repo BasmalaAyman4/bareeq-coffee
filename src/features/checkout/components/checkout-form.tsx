@@ -62,10 +62,7 @@ export function CheckoutForm(c: Controller) {
           {
             value: 'delivery',
             title: label('Delivery', 'توصيل للعنوان'),
-            subtitle: label(
-              '+ EGP 30.00 to your address',
-              '+ EGP 30.00 إلى عنوانك',
-            ),
+            subtitle: label('Fee depends on your area', 'الرسوم حسب المنطقة'),
             icon: Bike,
             mobileVisible: true,
           },
@@ -96,7 +93,9 @@ export function CheckoutForm(c: Controller) {
             value: 'instapay',
             title: label('InstaPay on collection', 'إنستا باي عند الاستلام'),
             subtitle:
-              c.paymentMethods?.instapay || !c.paymentMethods
+              c.paymentMethods?.instapay ||
+              c.paymentMethods?.failed ||
+              !c.paymentMethods
                 ? ''
                 : label(
                     'Unavailable for this branch or order type',
@@ -146,7 +145,7 @@ export function CheckoutForm(c: Controller) {
             </div>
           </div>
 
-          {c.staff && (
+          {(c.staff || (c.menu.data?.branches.length ?? 0) > 1) && (
             <div className="mb-3">
               <label className="mb-1 block text-xs font-semibold text-bareeq-wine">
                 {label('Branch', 'الفرع')}
@@ -324,7 +323,64 @@ export function CheckoutForm(c: Controller) {
           </div>
 
           {!c.staff && c.fulfillment === 'delivery' && (
-            <div className="mt-3">
+            <div className="mt-3 space-y-3">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="grid gap-1 text-xs font-semibold text-bareeq-wine">
+                  {label('Governorate', 'المحافظة')}
+                  <Select
+                    value={c.selectedGovernorate ?? ''}
+                    onChange={(event) =>
+                      c.selectGovernorate(event.target.value)
+                    }
+                  >
+                    <option value="">
+                      {label('Choose governorate', 'اختر المحافظة')}
+                    </option>
+                    {(c.governors ?? []).map((zone) => (
+                      <option
+                        key={zone.governorate_id}
+                        value={zone.governorate_id}
+                      >
+                        {isArabic ? zone.governorate_ar : zone.governorate_en}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+                <label className="grid gap-1 text-xs font-semibold text-bareeq-wine">
+                  {label('Delivery area', 'منطقة التوصيل')}
+                  <Select
+                    value={c.selectedZone?.id ?? ''}
+                    disabled={!c.availableZones?.length}
+                    onChange={(event) =>
+                      c.selectDeliveryZone(event.target.value)
+                    }
+                  >
+                    <option value="">
+                      {label('Choose delivery area', 'اختر منطقة التوصيل')}
+                    </option>
+                    {(c.availableZones ?? []).map((zone) => (
+                      <option key={zone.id} value={zone.id}>
+                        {isArabic ? zone.name_ar : zone.name_en}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              </div>
+              {c.selectedZone && !c.deliveryReady && (
+                <p role="status" className="text-xs text-bareeq-wine">
+                  {label(
+                    'Minimum order for this area',
+                    'الحد الأدنى للطلب في هذه المنطقة',
+                  )}{' '}
+                  <bdi>
+                    {formatCurrency(
+                      c.selectedZone.minimum_minor / 100,
+                      activeCurrency,
+                      'en',
+                    )}
+                  </bdi>
+                </p>
+              )}
               <label
                 htmlFor="checkout-address"
                 className="mb-1.5 block text-xs font-semibold text-bareeq-wine"
@@ -464,10 +520,15 @@ export function CheckoutForm(c: Controller) {
           )}
           {!c.staff && c.paymentMethods?.cash === false && (
             <p role="status" className="mt-2 text-xs text-bareeq-wine">
-              {label(
-                'Choose another branch or order type to continue.',
-                'اختر فرعًا أو نوع طلب آخر للمتابعة.',
-              )}
+              {c.paymentMethods.failed
+                ? label(
+                    'Payment options could not load. Refresh and try again.',
+                    'تعذر تحميل طرق الدفع. حدّث الصفحة وحاول مرة أخرى.',
+                  )
+                : label(
+                    'Choose another branch or order type to continue.',
+                    'اختر فرعًا أو نوع طلب آخر للمتابعة.',
+                  )}
             </p>
           )}
         </section>
@@ -513,6 +574,7 @@ export function CheckoutForm(c: Controller) {
           disabled={
             c.busy ||
             !c.canOrder ||
+            (c.fulfillment === 'delivery' && !c.deliveryReady) ||
             (!c.staff &&
               (!c.paymentMethods?.cash ||
                 (c.method === 'instapay' && !c.paymentMethods.instapay)))
