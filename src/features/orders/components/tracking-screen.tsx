@@ -353,8 +353,8 @@ export function TrackingScreen({
                     </li>
                     <li>
                       {l(
-                        'Copy this order link, open Bareeq, then choose Open order link and paste it.',
-                        'انسخ رابط الطلب، وافتح بريق، واختار افتح رابط طلب والصق الرابط.',
+                        'Open Bareeq from your Home Screen, then use the Scan tab to scan your receipt.',
+                        'افتح بريق من الشاشة الرئيسية، ثم استخدم تبويب المسح لمسح الإيصال.',
                       )}
                     </li>
                   </ol>

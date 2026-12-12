@@ -7,11 +7,11 @@ import {
   Croissant,
   CupSoda,
   Leaf,
-  Search,
   ShoppingCart,
   Sparkles,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { SearchInput } from '@/components/ui/search-input';
 import { useCart } from '@/features/cart/hooks/use-cart';
 import { ProductCard } from '@/features/catalog/components/product-card';
 import { price } from '@/features/catalog/format-price';
@@ -22,17 +22,29 @@ import Link from '@/router';
 function CategoryChipIcon({ name }: { name: string }) {
   switch (name) {
     case 'Coffee':
-      return <Coffee size={16} strokeWidth={1.85} aria-hidden="true" />;
+      return (
+        <Coffee className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
+      );
     case 'Matcha':
-      return <Leaf size={16} strokeWidth={1.85} aria-hidden="true" />;
+      return (
+        <Leaf className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
+      );
     case 'Refreshers':
-      return <CupSoda size={16} strokeWidth={1.85} aria-hidden="true" />;
+      return (
+        <CupSoda className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
+      );
     case 'Cakes & Sweets':
-      return <CakeSlice size={16} strokeWidth={1.85} aria-hidden="true" />;
+      return (
+        <CakeSlice className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
+      );
     case 'Savory':
-      return <Croissant size={16} strokeWidth={1.85} aria-hidden="true" />;
+      return (
+        <Croissant className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
+      );
     default:
-      return <Sparkles size={16} strokeWidth={1.85} aria-hidden="true" />;
+      return (
+        <Sparkles className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
+      );
   }
 }
 
@@ -130,24 +142,18 @@ export function MenuPage({ category: initial = 'All' }: { category?: string }) {
         </div>
       )}
       <div className="menu-controls" id="menu-grid">
-        <label className="search-label">
-          <Search
-            size={18}
-            strokeWidth={1.9}
-            className="search-icon"
-            aria-hidden="true"
-          />
-          <span className="sr-only">{tr('Search menu')}</span>
-          <input
-            type="search"
-            placeholder={isArabic ? 'ابحث عن منتج...' : 'Search for a product…'}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setLimit(12);
-            }}
-          />
-        </label>
+        <SearchInput
+          type="search"
+          aria-label={tr('Search menu')}
+          placeholder={isArabic ? 'ابحث عن منتج...' : 'Search for a product…'}
+          wrapperClassName="menu-search"
+          className="menu-search-input"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setLimit(12);
+          }}
+        />
         {initial === 'All' && (
           <div className="filters" aria-label={tr('Menu categories')}>
             {groups.map((c) => (

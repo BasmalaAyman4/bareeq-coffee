@@ -2,12 +2,10 @@ import { useEffect, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { Bell } from 'lucide-react';
 import { useI18n } from '@/i18n/i18n-provider';
-import Link, { basePath, navigate } from '@/router';
+import Link from '@/router';
 import { api } from '@/services/api';
-import { UIButton } from '@/components/ui/button';
 import {
   getActiveTracking,
-  tokenFromOrderLink,
   trackingHref,
   updateActiveTracking,
   type ActiveTracking,
@@ -18,17 +16,9 @@ export function ActiveOrderTracking() {
   const { isArabic } = useI18n();
   const l = (english: string, arabic: string) => (isArabic ? arabic : english);
   const [orders, setOrders] = useState<ActiveTracking[]>([]);
-  const [standalone, setStandalone] = useState(false);
-  const [entering, setEntering] = useState(false);
-  const [link, setLink] = useState('');
-  const [invalid, setInvalid] = useState(false);
   useEffect(() => {
     const sync = () => setOrders(getActiveTracking());
     sync();
-    setStandalone(
-      window.matchMedia?.('(display-mode: standalone)').matches === true ||
-        (navigator as Navigator & { standalone?: boolean }).standalone === true,
-    );
     window.addEventListener('bareeq:tracking', sync);
     window.addEventListener('storage', sync);
     window.addEventListener('focus', sync);
@@ -68,7 +58,7 @@ export function ActiveOrderTracking() {
       ? [{ token, ...order }]
       : [];
   });
-  if (!active.length && !standalone) return null;
+  if (!active.length) return null;
   return (
     <aside
       aria-label={l('Order tracking', 'متابعة الطلب')}
@@ -85,63 +75,7 @@ export function ActiveOrderTracking() {
             <bdi>#{number}</bdi> · {preparationLabel(status, isArabic)}
           </Link>
         ))}
-        {standalone && (
-          <UIButton
-            size="sm"
-            tone="quiet"
-            aria-expanded={entering}
-            onClick={() => setEntering(!entering)}
-          >
-            {l('Open order link', 'افتح رابط طلب')}
-          </UIButton>
-        )}
       </div>
-      {entering && (
-        <form
-          className="mt-2 flex flex-wrap gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const token = tokenFromOrderLink(
-              link,
-              location.origin + basePath() + '/',
-            );
-            if (!token) {
-              setInvalid(true);
-              return;
-            }
-            navigate(trackingHref(token));
-          }}
-        >
-          <input
-            type="text"
-            inputMode="url"
-            dir="ltr"
-            autoComplete="off"
-            spellCheck={false}
-            value={link}
-            maxLength={2048}
-            onChange={(event) => {
-              setLink(event.target.value);
-              setInvalid(false);
-            }}
-            placeholder={l('Paste your order link', 'الصق رابط طلبك')}
-            aria-label={l('Paste your order link', 'الصق رابط طلبك')}
-            aria-invalid={invalid}
-            className="min-h-9 w-full min-w-0 rounded border bg-white px-2 text-sm sm:max-w-xs"
-          />
-          <UIButton type="submit" size="sm">
-            {l('Open order', 'افتح الطلب')}
-          </UIButton>
-          {invalid && (
-            <p role="alert" className="basis-full text-sm">
-              {l(
-                'Paste a valid Bareeq order link.',
-                'الصق رابط طلب صالح من بريق.',
-              )}
-            </p>
-          )}
-        </form>
-      )}
     </aside>
   );
 }

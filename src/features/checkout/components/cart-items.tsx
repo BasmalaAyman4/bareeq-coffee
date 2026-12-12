@@ -15,7 +15,7 @@ export function CartItems({
   const { language, isArabic } = useI18n();
 
   return (
-    <div className="grid">
+    <div className="grid min-w-0 grid-cols-1">
       {lines.map((l) => {
         const variantName =
           l.product?.variants.find((v) => v.id === l.variant_id)?.name ?? '';
@@ -37,9 +37,9 @@ export function CartItems({
         return (
           <article
             key={l.key}
-            className="flex items-center justify-between gap-3 border-0 border-b border-solid border-[#f1e5de] py-3.5 first:pt-1 last:border-b-0 last:pb-1"
+            className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-0 border-b border-solid border-[#f1e5de] py-3.5 first:pt-1 last:border-b-0 last:pb-1 sm:flex-nowrap sm:gap-3"
           >
-            <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="flex min-w-0 flex-1 basis-32 items-center gap-2 sm:gap-3">
               {l.product && (
                 <div className="size-14 shrink-0 overflow-hidden rounded-xl border border-solid border-[#efe3dc] bg-[#f4ece4] [&_img]:size-full [&_img]:object-cover">
                   <Picture product={l.product} />
@@ -66,7 +66,7 @@ export function CartItems({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="ms-auto flex shrink-0 items-center gap-2">
               <div
                 className="inline-flex items-center rounded-full border border-solid border-[#e6d7ce] bg-[#fffcf8] px-1 py-0.5"
                 role="group"

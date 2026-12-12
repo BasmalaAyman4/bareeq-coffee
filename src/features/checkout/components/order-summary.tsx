@@ -37,7 +37,7 @@ export function OrderSummary({
   const currency = quote?.currency ?? site.currency;
 
   return (
-    <aside className="grid gap-4 lg:sticky lg:top-6">
+    <aside className="grid min-w-0 grid-cols-1 gap-4 lg:sticky lg:top-6">
       <div className="rounded-[24px] border border-solid border-[#e8d9d0] bg-white p-4 shadow-[0_6px_24px_rgba(33,22,19,0.04)] sm:p-5">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">

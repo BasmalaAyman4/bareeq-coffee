@@ -1451,39 +1451,10 @@ main:focus {
   color: var(--ivory);
 }
 
-.search-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  border: 1px solid #eadad2;
-  border-radius: 99px;
-  background: #fff;
-  padding: 0 16px;
-  min-height: 46px;
-  color: var(--wine);
-}
-
-.search-icon {
-  color: #8a6e63;
-  flex-shrink: 0;
-}
-
-.search-label input {
-  border: 0;
-  background: transparent;
-  padding: 10px 0;
+.menu-search {
+  flex: 0 1 260px;
+  min-width: 0;
   max-width: 100%;
-  width: 210px;
-  min-height: 44px;
-  color: var(--wine);
-}
-
-.search-label input:focus {
-  outline: none;
-}
-
-.search-label:focus-within {
-  border-color: var(--burgundy);
 }
 
 .results-line {
@@ -2251,9 +2222,14 @@ main:focus {
     display: none;
   }
 
+  .menu-page {
+    padding-top: 8px;
+  }
+
   .menu-page-heading {
     text-align: start;
-    padding-block: 4px 14px;
+    margin-bottom: 10px;
+    padding-block: 0;
   }
 
   .menu-page .menu-eyebrow {
@@ -2261,24 +2237,24 @@ main:focus {
   }
 
   .menu-page-heading h1 {
-    font-size: 28px;
+    font-size: 25px;
     font-weight: 700;
     color: var(--wine);
   }
 
   .product-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
+    gap: 8px;
   }
 
   .product-image {
-    height: 132px;
+    height: clamp(112px, 34vw, 138px);
     border-radius: 14px;
   }
 
   .product-card {
     border-radius: 20px;
-    padding: 9px;
+    padding: 7px;
   }
 
   .product-fav-button {
@@ -2289,8 +2265,8 @@ main:focus {
   }
 
   .product-info {
-    padding: 10px 4px 4px;
-    gap: 4px;
+    padding: 6px 3px 2px;
+    gap: 2px;
   }
 
   .product-info h3 {
@@ -2298,9 +2274,24 @@ main:focus {
     min-height: 2.7em;
   }
 
+  .product-actions {
+    padding-top: 2px;
+  }
+
+  /* Crop the baked-in action from legacy catalog photos only. */
+  .product-image img:is([src*='/catalog-20261006/'], [src*='/assets/products/'][src$='.jpg']) {
+    position: absolute;
+    inset-block-start: 0;
+    left: 50%;
+    width: max(100%, clamp(187px, 56.67vw, 230px));
+    max-width: none;
+    height: auto;
+    transform: translateX(-50%);
+  }
+
   .add-button {
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
     flex-shrink: 0;
   }
 
@@ -2323,17 +2314,23 @@ main:focus {
 
   .menu-controls {
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
-    gap: 12px;
-    margin-bottom: 16px;
+    min-width: 0;
+    gap: 8px;
+    margin-bottom: 10px;
   }
 
   .filters {
     flex-wrap: nowrap;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
     overflow-x: auto;
+    overscroll-behavior-inline: contain;
     scrollbar-width: none;
-    gap: 8px;
-    padding-bottom: 2px;
+    gap: 6px;
+    padding-block: 2px;
   }
 
   .filters::-webkit-scrollbar {
@@ -2343,18 +2340,22 @@ main:focus {
   .filter {
     flex-shrink: 0;
     font-size: 13px;
-    min-height: 40px;
-    padding: 8px 14px;
-    border-radius: 14px;
+    min-height: 36px;
+    padding: 5px 10px;
+    gap: 5px;
+    border-radius: 12px;
   }
 
-  .search-label {
+  .menu-search {
+    flex: none;
     width: 100%;
-    min-height: 46px;
   }
 
-  .search-label input {
-    width: 100%;
+  @supports (-webkit-touch-callout: none) {
+    .menu-search-input {
+      /* iOS Safari zooms focused inputs below 16px. */
+      font-size: 16px;
+    }
   }
 
   .menu-page .results-line {
