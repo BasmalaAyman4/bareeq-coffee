@@ -88,10 +88,7 @@ export function ImageUpload({
       <div className="relative overflow-hidden rounded-2xl border border-solid border-[#E5DDD6] bg-[#FAF7F4]">
         {fileInput}
         <img
-          className={cn(
-            'w-full object-cover',
-            compact ? 'h-40' : 'h-52',
-          )}
+          className={cn('w-full object-cover', compact ? 'h-40' : 'h-52')}
           src={preview}
           alt={tr('Selected upload preview')}
         />

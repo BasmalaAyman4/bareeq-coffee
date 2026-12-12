@@ -1195,6 +1195,7 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
   await migration('20261210141501_menu_product_recipes.sql');
   await migration('20261210144751_digital_buzzer.sql');
   await migration('20261210174000_branded_order_push.sql');
+  await migration('20261212190000_buzzer_track_number.sql');
   await t.test(
     'paid counter buzzer tracks preparation independently and claims push once',
     async () => {
@@ -1452,6 +1453,19 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
       );
       assert.equal(String(secondStatus.number), String(second.number));
       assert.equal(secondStatus.status, 'preparing');
+      const byNumber = await edge(
+        'buzzer_track_number',
+        { number: String(second.number) },
+        false,
+      );
+      assert.equal(String(byNumber.number), String(second.number));
+      assert.equal(byNumber.status, 'preparing');
+      assert.equal(byNumber.push, false);
+      assert.equal('token' in byNumber, false);
+      await assert.rejects(
+        edge('buzzer_track_number', { number: '99999999' }, false),
+        /NOT_FOUND/,
+      );
       assert.equal(
         (await service('bareeq_buzzer_public', [token])).status,
         'collected',

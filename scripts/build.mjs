@@ -150,6 +150,14 @@ try {
     format: 'esm',
   });
   writeOutput('assets/ritual/v60-grind.js', grind.outputFiles[0].contents);
+  // Lazy QR decoder: loaded on demand on /scan when BarcodeDetector is absent.
+  const qrDecoder = await esbuild.build({
+    ...common,
+    entryPoints: ['src/lib/qr-decoder.ts'],
+    platform: 'browser',
+    format: 'esm',
+  });
+  writeOutput('assets/qr-decoder.js', qrDecoder.outputFiles[0].contents);
   writeOutput(
     'style.css',
     fs.readFileSync('src/styles/globals.css', 'utf8') +

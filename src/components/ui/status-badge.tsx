@@ -3,12 +3,7 @@ import type { ReactNode } from 'react';
 import { AppIcon, type AppIconName } from './icon';
 
 export type StatusTone =
-  | 'neutral'
-  | 'success'
-  | 'warning'
-  | 'danger'
-  | 'brand'
-  | 'info';
+  'neutral' | 'success' | 'warning' | 'danger' | 'brand' | 'info';
 
 export function StatusBadge({
   children,

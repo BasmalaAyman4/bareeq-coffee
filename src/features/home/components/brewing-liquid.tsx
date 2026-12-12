@@ -42,9 +42,9 @@ export function BrewingLiquid({ active }: { active: boolean }) {
       const moving = active && !reduced.matches;
       const flow = moving
         ? Math.min(
-          1,
-          Number(el.closest('.v60-story')?.getAttribute('data-pour') || 0),
-        )
+            1,
+            Number(el.closest('.v60-story')?.getAttribute('data-pour') || 0),
+          )
         : 0;
 
       // Wet, textured grounds sit inside the paper filter, never outside the rim.

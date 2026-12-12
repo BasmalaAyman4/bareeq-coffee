@@ -1,10 +1,18 @@
 const storageKey = 'bareeq-active-tracking-v1';
 const retention = 24 * 60 * 60 * 1000;
 const tokenPattern = /^[a-f0-9]{64}$/;
-export type ActiveTracking = { token: string; expires: number };
+export type ActiveTracking = {
+  token: string;
+  expires: number;
+  number?: string;
+};
 
 export function trackingHref(token: string) {
   return '/track-order/#' + token;
+}
+
+export function trackingNumberHref(orderNumber: string) {
+  return '/track-order/#number=' + encodeURIComponent(orderNumber);
 }
 
 export function tokenFromOrderLink(input: string, website: string) {
@@ -24,6 +32,48 @@ export function tokenFromOrderLink(input: string, website: string) {
   } catch {
     return null;
   }
+}
+
+export function extractTrackingToken(
+  input: string,
+  website: string,
+  extraWebsite?: string,
+): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (tokenPattern.test(lower)) return lower;
+  const direct = tokenFromOrderLink(trimmed, website);
+  if (direct) return direct;
+  if (extraWebsite) {
+    const fromConfigured = tokenFromOrderLink(trimmed, extraWebsite);
+    if (fromConfigured) return fromConfigured;
+  }
+  if (trimmed.startsWith('/')) {
+    try {
+      const base = new URL(website);
+      return (
+        tokenFromOrderLink(base.origin + trimmed, website) ??
+        tokenFromOrderLink(new URL(trimmed.slice(1), base).href, website)
+      );
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function normalizeOrderNumberInput(input: string): string | null {
+  const normalized = input
+    .trim()
+    .replace(/^#/, '')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .trim();
+  if (!/^[0-9]{1,12}$/.test(normalized)) return null;
+  const value = Number(normalized);
+  if (!Number.isSafeInteger(value) || value <= 0) return null;
+  return String(value);
 }
 
 export function getActiveTracking(): ActiveTracking[] {
@@ -46,6 +96,36 @@ export function getActiveTracking(): ActiveTracking[] {
   } catch {
     return [];
   }
+}
+
+export function rememberOrderNumber(
+  token: string,
+  orderNumber: string | number,
+) {
+  if (!tokenPattern.test(token)) return;
+  const normalized = normalizeOrderNumberInput(String(orderNumber));
+  if (!normalized) return;
+  try {
+    const existing = getActiveTracking();
+    const index = existing.findIndex((item) => item.token === token);
+    if (index === -1 || existing[index].number === normalized) return;
+    const next = existing.map((item) =>
+      item.token === token ? { ...item, number: normalized } : item,
+    );
+    localStorage.setItem(storageKey, JSON.stringify(next));
+    window.dispatchEvent(new Event('bareeq:tracking'));
+  } catch {
+    // Private browsing restrictions should not interrupt live tracking.
+  }
+}
+
+export function findCachedTokenByOrderNumber(
+  orderNumber: string,
+): string | null {
+  const normalized = normalizeOrderNumberInput(orderNumber);
+  if (!normalized) return null;
+  const match = getActiveTracking().find((item) => item.number === normalized);
+  return match?.token ?? null;
 }
 
 export function updateActiveTracking(token: string, active: boolean) {

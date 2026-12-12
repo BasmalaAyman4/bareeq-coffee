@@ -33,7 +33,10 @@ export function stockReasonLabel(
 ) {
   const [code, ...notes] = reason.split(' — ');
   const match = reasons.find((row) => row[0] === code);
-  if (code === 'Opening stock') return label('الرصيد الافتتاحي','Opening stock') + reason.slice(code.length);
+  if (code === 'Opening stock')
+    return (
+      label('الرصيد الافتتاحي', 'Opening stock') + reason.slice(code.length)
+    );
   if (match) return [label(match[1], match[2]), ...notes].join(' — ');
   if (reason.startsWith('Manual adjustment: '))
     return `${label('تسوية يدوية', 'Manual adjustment')}: ${reason.slice('Manual adjustment: '.length)}`;
@@ -84,8 +87,19 @@ export function StockEntryForm({
   const needsCost =
     kind === 'opening' || (kind === 'adjustment' && delta > 0 && current === 0);
   const currency = scope.organization.currency;
-  const quantityRule: NumericRule = { kind: 'quantity', unit, baseUnit: item.base_unit, factor, allowZero: kind === 'adjustment' };
-  const costRule: NumericRule = { kind: 'money', currency, allowZero: true, fractionalMinor: true };
+  const quantityRule: NumericRule = {
+    kind: 'quantity',
+    unit,
+    baseUnit: item.base_unit,
+    factor,
+    allowZero: kind === 'adjustment',
+  };
+  const costRule: NumericRule = {
+    kind: 'money',
+    currency,
+    allowZero: true,
+    fractionalMinor: true,
+  };
   const enteredCost = Number(cost) * 10 ** currencyDigits(currency);
   const average = current > 0 ? Number(item.value_minor) / current : 0;
   const value = delta * (needsCost ? enteredCost / factor : average);
@@ -102,7 +116,8 @@ export function StockEntryForm({
     (item.base_unit !== 'piece' || Number.isInteger(baseQty)) &&
     (kind === 'adjustment' || baseQty > 0) &&
     (!needsCost ||
-      (!validateNumericValue(cost, costRule, { required: true }) && Number.isFinite(enteredCost))) &&
+      (!validateNumericValue(cost, costRule, { required: true }) &&
+        Number.isFinite(enteredCost))) &&
     !!reason.trim();
   const qtyText = (v: number) =>
     Number.isFinite(v)

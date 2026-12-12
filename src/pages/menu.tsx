@@ -1,10 +1,45 @@
-import { useCopy } from '@/i18n/i18n-provider';
-import { Button } from '@/components/ui/button';
-import { ProductCard } from '@/features/catalog/components/product-card';
-import { useMenu, useProducts } from '@/features/catalog/hooks/use-menu';
 import { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CakeSlice,
+  Coffee,
+  Croissant,
+  CupSoda,
+  Leaf,
+  Search,
+  ShoppingCart,
+  Sparkles,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { useCart } from '@/features/cart/hooks/use-cart';
+import { ProductCard } from '@/features/catalog/components/product-card';
+import { price } from '@/features/catalog/format-price';
+import { useMenu, useProducts } from '@/features/catalog/hooks/use-menu';
+import { useCopy, useI18n } from '@/i18n/i18n-provider';
+import Link from '@/router';
+
+function CategoryChipIcon({ name }: { name: string }) {
+  switch (name) {
+    case 'Coffee':
+      return <Coffee size={16} strokeWidth={1.85} aria-hidden="true" />;
+    case 'Matcha':
+      return <Leaf size={16} strokeWidth={1.85} aria-hidden="true" />;
+    case 'Refreshers':
+      return <CupSoda size={16} strokeWidth={1.85} aria-hidden="true" />;
+    case 'Cakes & Sweets':
+      return <CakeSlice size={16} strokeWidth={1.85} aria-hidden="true" />;
+    case 'Savory':
+      return <Croissant size={16} strokeWidth={1.85} aria-hidden="true" />;
+    default:
+      return <Sparkles size={16} strokeWidth={1.85} aria-hidden="true" />;
+  }
+}
+
 export function MenuPage({ category: initial = 'All' }: { category?: string }) {
   const tr = useCopy();
+  const { isArabic } = useI18n();
+  const { cart } = useCart();
 
   const products = useProducts();
   const menu = useMenu();
@@ -34,6 +69,21 @@ export function MenuPage({ category: initial = 'All' }: { category?: string }) {
           (c === 'All' ? '' : '?category=' + encodeURIComponent(c)),
       );
   }
+
+  const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
+  const cartSubtotalMinor = cart.reduce((sum, line) => {
+    const p = products.find((item) => item.id === line.id);
+    if (!p) return sum;
+    const unitMinor =
+      (p.variants.find((v) => v.id === line.variant_id)?.price_minor ??
+        p.price_minor ??
+        0) +
+      p.modifiers
+        .filter((m) => line.modifier_ids.includes(m.id))
+        .reduce((n, m) => n + m.price_minor, 0);
+    return sum + line.quantity * unitMinor;
+  }, 0);
+
   return (
     <div
       className={
@@ -42,11 +92,12 @@ export function MenuPage({ category: initial = 'All' }: { category?: string }) {
           ? 'savory-page'
           : initial === 'Cakes & Sweets'
             ? 'cakes-page'
-            : 'menu-page')
+            : 'menu-page') +
+        (cartCount > 0 ? ' has-mobile-cart-bar' : '')
       }
     >
-      <div className="page-heading">
-        <p className="eyebrow">
+      <div className="page-heading menu-page-heading">
+        <p className="eyebrow menu-eyebrow">
           {initial === 'All' ? tr('Menu') : tr(initial)}
         </p>
         <h1>
@@ -79,6 +130,24 @@ export function MenuPage({ category: initial = 'All' }: { category?: string }) {
         </div>
       )}
       <div className="menu-controls" id="menu-grid">
+        <label className="search-label">
+          <Search
+            size={18}
+            strokeWidth={1.9}
+            className="search-icon"
+            aria-hidden="true"
+          />
+          <span className="sr-only">{tr('Search menu')}</span>
+          <input
+            type="search"
+            placeholder={isArabic ? 'ابحث عن منتج...' : 'Search for a product…'}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setLimit(12);
+            }}
+          />
+        </label>
         {initial === 'All' && (
           <div className="filters" aria-label={tr('Menu categories')}>
             {groups.map((c) => (
@@ -89,23 +158,12 @@ export function MenuPage({ category: initial = 'All' }: { category?: string }) {
                 aria-pressed={c === category}
                 onClick={() => filter(c)}
               >
-                {tr(c)}
+                {c !== 'All' && <CategoryChipIcon name={c} />}
+                <span>{tr(c)}</span>
               </Button>
             ))}
           </div>
         )}
-        <label className="search-label">
-          <span className="sr-only">{tr('Search menu')}</span>
-          <input
-            type="search"
-            placeholder={tr('Search the menu')}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setLimit(12);
-            }}
-          />
-        </label>
       </div>
       <div className="results-line">
         <p role="status">
@@ -151,7 +209,33 @@ export function MenuPage({ category: initial = 'All' }: { category?: string }) {
           </Button>
         </div>
       )}
-     
+
+      {cartCount > 0 && (
+        <aside
+          className="mobile-menu-cart-bar"
+          aria-label={isArabic ? 'ملخص السلة' : 'Cart summary'}
+        >
+          <div className="mobile-menu-cart-info">
+            <ShoppingCart size={20} strokeWidth={1.85} aria-hidden="true" />
+            <div className="mobile-menu-cart-meta">
+              <span className="mobile-menu-cart-count">
+                {cartCount} {tr(cartCount === 1 ? 'item' : 'items')}
+              </span>
+              <strong className="mobile-menu-cart-total">
+                <bdi dir="ltr">{price(cartSubtotalMinor / 100, 'en')}</bdi>
+              </strong>
+            </div>
+          </div>
+          <Link href="/cart" className="mobile-menu-cart-cta">
+            <span>{isArabic ? 'عرض السلة' : 'View cart'}</span>
+            {isArabic ? (
+              <ArrowLeft size={15} strokeWidth={2.2} aria-hidden="true" />
+            ) : (
+              <ArrowRight size={15} strokeWidth={2.2} aria-hidden="true" />
+            )}
+          </Link>
+        </aside>
+      )}
     </div>
   );
 }

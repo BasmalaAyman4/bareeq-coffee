@@ -6,7 +6,12 @@ import { useI18n } from '@/i18n/i18n-provider';
 import { supabase } from '@/lib/supabase';
 import { api } from '@/services/api';
 import { trackingRoute } from '@/lib/tracking-route';
-import { trackingHref, updateActiveTracking } from '@/lib/active-tracking';
+import {
+  normalizeOrderNumberInput,
+  rememberOrderNumber,
+  trackingHref,
+  updateActiveTracking,
+} from '@/lib/active-tracking';
 import { orderPushCapability } from '@/lib/order-notification-capability';
 import { type PreparationStatus } from '@/features/orders/preparation';
 
@@ -32,6 +37,8 @@ type Tracking = {
 export function OrderTracking() {
   const { isArabic, setLanguage } = useI18n();
   const [token, setToken] = useState<string | null>(null);
+  const [manualNumber, setManualNumber] = useState<string | null>(null);
+  const [routeReady, setRouteReady] = useState(false);
   const [live, setLive] = useState(false);
   const [sound, setSound] = useState(false);
   const [notice, setNotice] = useState<NotificationState>('idle');
@@ -42,11 +49,21 @@ export function OrderTracking() {
 
   const audio = useRef<AudioContext | null>(null);
   const alerted = useRef('');
-  const valid = token !== null && /^[a-f0-9]{64}$/.test(token);
+  const validToken = token !== null && /^[a-f0-9]{64}$/.test(token);
+  const validNumber =
+    manualNumber !== null && /^[0-9]{1,12}$/.test(manualNumber);
+  const activeKey = validToken
+    ? token
+    : validNumber
+      ? `number:${manualNumber}`
+      : null;
   const query = useQuery({
-    queryKey: ['public-order-tracking', token],
-    enabled: valid,
-    queryFn: () => api<Tracking>('buzzer_track', { token }),
+    queryKey: ['public-order-tracking', activeKey],
+    enabled: validToken || validNumber,
+    queryFn: () =>
+      validToken
+        ? api<Tracking>('buzzer_track', { token })
+        : api<Tracking>('buzzer_track_number', { number: manualNumber }),
     retry: false,
     refetchInterval: (state) => {
       const status = state.state.data?.status;
@@ -65,7 +82,7 @@ export function OrderTracking() {
   const invalidLink =
     (query.error as { code?: string } | null)?.code === 'NOT_FOUND';
   useEffect(() => {
-    if (!token) return;
+    if (!token || !validToken) return;
     if (
       invalidLink ||
       data?.status === 'collected' ||
@@ -74,8 +91,9 @@ export function OrderTracking() {
       updateActiveTracking(token, false);
     } else if (data?.status === 'preparing' || data?.status === 'ready') {
       updateActiveTracking(token, true);
+      if (data.number !== undefined) rememberOrderNumber(token, data.number);
     }
-  }, [token, data?.status, invalidLink]);
+  }, [token, validToken, data?.status, data?.number, invalidLink]);
   const trackingEnded =
     data?.status === 'collected' ||
     data?.status === 'cancelled' ||
@@ -87,9 +105,24 @@ export function OrderTracking() {
   }, [isArabic]);
   useEffect(() => {
     const change = () => {
-      setToken(trackingRoute(location.pathname)?.[2] ?? location.hash.slice(1));
+      const pathToken = trackingRoute(location.pathname)?.[2];
+      const hash = location.hash.slice(1);
+      if (pathToken) {
+        setToken(pathToken);
+        setManualNumber(null);
+      } else if (hash.startsWith('number=')) {
+        const parsed = normalizeOrderNumberInput(
+          decodeURIComponent(hash.slice('number='.length)),
+        );
+        setToken(null);
+        setManualNumber(parsed ?? '');
+      } else {
+        setToken(hash);
+        setManualNumber(null);
+      }
       setNotice('idle');
       setSheet(null);
+      setRouteReady(true);
     };
     change();
     window.addEventListener('hashchange', change);
@@ -100,7 +133,7 @@ export function OrderTracking() {
     };
   }, []);
   useEffect(() => {
-    if (!valid || trackingEnded || !crypto.subtle) return;
+    if (!validToken || !token || trackingEnded || !crypto.subtle) return;
     let cancelled = false;
     let channel: ReturnType<typeof supabase.channel> | undefined;
     let lastHint = 0;
@@ -130,7 +163,7 @@ export function OrderTracking() {
       if (channel) void supabase.removeChannel(channel);
       setLive(false);
     };
-  }, [token, valid, trackingEnded, refetch]);
+  }, [token, validToken, trackingEnded, refetch]);
   useEffect(
     () => () => {
       if (audio.current) void audio.current.close().catch(() => {});
@@ -141,19 +174,19 @@ export function OrderTracking() {
   useEffect(() => {
     const context = audio.current;
     if (
-      !token ||
+      !activeKey ||
       data?.status !== 'ready' ||
       !data.sound ||
       !sound ||
       backgroundEnabled ||
       context?.state !== 'running' ||
-      alerted.current === token
+      alerted.current === activeKey
     )
       return;
-    alerted.current = token;
+    alerted.current = activeKey;
     try {
-      if (sessionStorage.getItem('pickup-sound:' + token)) return;
-      sessionStorage.setItem('pickup-sound:' + token, '1');
+      if (sessionStorage.getItem('pickup-sound:' + activeKey)) return;
+      sessionStorage.setItem('pickup-sound:' + activeKey, '1');
     } catch {
       /* Sound still works with storage blocked. */
     }
@@ -168,7 +201,7 @@ export function OrderTracking() {
     tone.start(time);
     tone.stop(time + 0.55);
     navigator.vibrate?.(150);
-  }, [data, sound, token, backgroundEnabled]);
+  }, [data, sound, activeKey, backgroundEnabled]);
 
   const siteBase =
     typeof location === 'undefined'
@@ -193,12 +226,12 @@ export function OrderTracking() {
   }
 
   async function requestAlert(soundOnly = false) {
-    if (!token || notificationRequest.current || backgroundEnabled) return;
+    if (!activeKey || notificationRequest.current || backgroundEnabled) return;
     notificationRequest.current = true;
     setNotice('loading');
     let next: NotificationState = 'retry';
     try {
-      if (soundOnly) {
+      if (soundOnly || !validToken || !token) {
         next = (await enableSound()) ? 'foreground' : 'retry';
         setSheet(null);
         return;
@@ -270,12 +303,14 @@ export function OrderTracking() {
   }
 
   const unavailable =
-    (token !== null && !valid) ||
+    (token !== null && !validToken) ||
+    (manualNumber !== null && !validNumber) ||
+    (routeReady && token === null && manualNumber === null) ||
     (query.error as { code?: string } | null)?.code === 'NOT_FOUND';
   return (
     <TrackingScreen
       orderLink={
-        valid && data && !unavailable
+        validToken && token && data && !unavailable
           ? location.origin + siteBase + trackingHref(token)
           : undefined
       }

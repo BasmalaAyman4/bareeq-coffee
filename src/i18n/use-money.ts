@@ -6,7 +6,8 @@ import type { DisplayNumber } from '@/lib/number-format';
 export function useMoney(currency?: string) {
   const { language } = useI18n();
   return useCallback(
-    (minor: DisplayNumber, recordCurrency?: string) => money(minor, recordCurrency ?? currency, language),
+    (minor: DisplayNumber, recordCurrency?: string) =>
+      money(minor, recordCurrency ?? currency, language),
     [currency, language],
   );
 }

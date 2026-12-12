@@ -1,4 +1,5 @@
 import { useProducts } from '@/features/catalog/hooks/use-menu';
+import { navigate } from '@/router';
 import { cartStore } from '../cart-store';
 export function useCart() {
   const s = cartStore();
@@ -14,7 +15,7 @@ export function useCart() {
       const p = products.find((x) => x.id === id);
       if (!p?.available || !Number.isInteger(amount) || amount < 1) return;
       if (p.variants.length && !variant_id) {
-        window.location.assign('/product/' + p.slug);
+        navigate('/product/' + p.slug);
         return;
       }
       const key = [id, variant_id ?? '', ...modifier_ids.slice().sort()].join(

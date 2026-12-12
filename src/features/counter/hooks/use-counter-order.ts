@@ -114,6 +114,7 @@ export function useCounterOrder() {
       !cartInventory.isError &&
       !cartInventory.isPending);
   const adding = useRef(false);
+  const [validatingQuantity, setValidatingQuantity] = useState(false);
   const submitting = useRef(false);
 
   useEffect(() => {
@@ -156,6 +157,14 @@ export function useCounterOrder() {
       !Number.isInteger(quantity)
     )
       return;
+    const line = lines.find((item) => item.key === key);
+    if (!line || quantity === line.quantity) return;
+    if (quantity > line.quantity) {
+      if (quantity === line.quantity + 1 && quantity <= 99) {
+        void addLine(line.product, line.variantId, line.modifierIds);
+      }
+      return;
+    }
     setMessage('');
     setLines((current) =>
       current.flatMap((line) =>
@@ -236,6 +245,7 @@ export function useCounterOrder() {
     )
       return false;
     adding.current = true;
+    setValidatingQuantity(true);
     try {
       const candidate = candidateLines(
         product,
@@ -260,6 +270,7 @@ export function useCounterOrder() {
       return false;
     } finally {
       adding.current = false;
+      setValidatingQuantity(false);
     }
   };
   const add = async () => {
@@ -430,6 +441,7 @@ export function useCounterOrder() {
       if (!pendingSubmission.current && !submitting.current) setPayment(value);
     },
     busy,
+    validatingQuantity,
     setBusy,
     message,
     setMessage,
@@ -440,6 +452,7 @@ export function useCounterOrder() {
       if (
         !lines.length &&
         !busy &&
+        !adding.current &&
         !pendingSubmission.current &&
         authorizedBranches.some((b) => b.id === id)
       )

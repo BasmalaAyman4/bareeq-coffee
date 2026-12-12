@@ -8,6 +8,7 @@ function load(file, dependencies) {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
       target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
     },
   }).outputText;
   const exports = {};
@@ -18,6 +19,84 @@ function load(file, dependencies) {
   return exports;
 }
 const validation = load('src/features/checkout/validation.ts', {});
+
+test('POS cards show accepted cart quantities and disable unavailable additions', () => {
+  const jsx = (type, props) => ({ type, props });
+  const { CounterMenu } = load(
+    'src/features/counter/components/counter-menu.tsx',
+    {
+      'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
+      react: { useMemo: (read) => read(), useState: (value) => [value] },
+      '@/i18n/i18n-provider': {
+        useI18n: () => ({ language: 'en', t: (key) => key }),
+      },
+      '@/i18n/use-money': { useMoney: () => String },
+      '@/i18n/catalog-label': { catalogLabel: (product) => product.name },
+      '@/lib/number-format': { formatQuantity: String },
+      '@/components/ui/button': { UIButton: 'action' },
+      '@/components/ui/search-input': { SearchInput: 'search' },
+      '@/components/ui/status-badge': { StatusBadge: 'badge' },
+      '@/components/ui/select': { Select: 'select' },
+      '../inventory-availability': {
+        inventoryMessage: () => 'Recipe incomplete.',
+      },
+      './counter-quantity-stepper': { CounterQuantityStepper: 'stepper' },
+      'lucide-react': {},
+    },
+  );
+  const product = {
+    id: 'espresso',
+    name: 'Espresso',
+    price_minor: 5000,
+    variants: [],
+    modifiers: [],
+  };
+  let available = true;
+  let opened = 0;
+  const changes = [];
+  const nodes = (node) =>
+    Array.isArray(node)
+      ? node.flatMap(nodes)
+      : node?.props
+        ? [node, ...nodes(node.props.children)]
+        : [];
+  const render = (lines = [], validatingQuantity = false) =>
+    nodes(
+      CounterMenu({
+        lines,
+        validatingQuantity,
+        products: [product],
+        menu: {},
+        authorizedBranches: [],
+        inventory: {},
+        productAvailability: () => ({ available, shortages: [] }),
+        openProduct: () => opened++,
+        setQuantity: (...args) => changes.push(args),
+      }),
+    );
+  const add = (tree) =>
+    tree.find(
+      (node) => node.type === 'action' && node.props.children.includes('Add'),
+    );
+  const stepper = (tree) => tree.find((node) => node.type === 'stepper')?.props;
+  add(render()).props.onClick();
+  assert.equal(opened, 1);
+  assert.equal(stepper(render()), undefined);
+  assert.equal(add(render([], true)).props.disabled, true);
+  const lines = [{ key: 'espresso:', product, quantity: 2 }];
+  assert.equal(stepper(render(lines)).quantity, 2);
+  assert.equal(add(render(lines)), undefined);
+  stepper(render(lines)).onChange(1);
+  assert.deepEqual(changes, [['espresso:', 1]]);
+  assert.ok(add(render()));
+  available = false;
+  assert.equal(add(render()), undefined);
+  assert.equal(
+    render().find((node) => node.type === 'button').props.disabled,
+    true,
+  );
+  assert.equal(stepper(render(lines)).canIncrease, false);
+});
 function fixture(uploadFails = false) {
   const values = [];
   let cursor = 0;
@@ -202,4 +281,12 @@ test('delivery address stays in the saved order for safe retries', async () => {
     '10 Test Street, apartment 2',
   );
   assert.equal(f.requests[0].body.order.address, '10 Test Street, apartment 2');
+});
+test('confirmOrder quotes and places an order in a single action when no quote exists yet', async () => {
+  const f = fixture();
+  f.render().setReceiptFile(receipt);
+  f.render().setQuote(null);
+  await f.render().confirmOrder();
+  assert.deepEqual(f.calls, ['quote', 'create', 'upload']);
+  assert.equal(f.render().confirmationOpen, true);
 });

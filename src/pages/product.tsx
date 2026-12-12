@@ -111,7 +111,8 @@ export function ProductPage({ product }: { product: Product }) {
                       )
                     }
                   />
-                  {catalogLabel(m, language)} +{tr(price(m.price_minor / 100, language))}
+                  {catalogLabel(m, language)} +
+                  {tr(price(m.price_minor / 100, language))}
                 </label>
               ))}
             <Quantity value={q} onChange={setQ} />

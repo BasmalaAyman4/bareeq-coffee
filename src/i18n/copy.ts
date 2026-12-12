@@ -1,12 +1,23 @@
 // Interface copy is translated at render time, never by rewriting the DOM.
 export const arabicCopy: Record<string, string> = {
-  'An ordered product has no configured recipe. Ask the founder to configure its stock tracking.': 'أحد المنتجات المطلوبة ليس له وصفة محفوظة. يرجى ضبط تتبع المخزون من حساب المؤسس.',
-  'An ordered modifier has no configured recipe.': 'أحد الإضافات المطلوبة ليس له وصفة محفوظة.',
-  'Insufficient ingredient stock. No order or stock changes were saved.': 'المخزون المتاح من الخامات غير كافٍ. لم تُحفظ أي تغييرات على الطلب أو المخزون.',
-  'A recipe ingredient is inactive or unavailable.': 'أحد مكونات الوصفة غير نشط أو غير متاح.',
-  'An ordered product has an incomplete recipe.': 'وصفة أحد المنتجات المطلوبة غير مكتملة.',
-  'An ingredient replacement in the recipe is invalid.': 'استبدال أحد مكونات الوصفة غير صالح.',
-  'item':'منتج','items':'منتجات','Review your order':'مراجعة الطلب','A shine in every sip':'بريق في كل رشفة','Find Bareeq':'فروع بريق','Confirm with café':'تأكد من الكافيه',
+  'An ordered product has no configured recipe. Ask the founder to configure its stock tracking.':
+    'أحد المنتجات المطلوبة ليس له وصفة محفوظة. يرجى ضبط تتبع المخزون من حساب المؤسس.',
+  'An ordered modifier has no configured recipe.':
+    'أحد الإضافات المطلوبة ليس له وصفة محفوظة.',
+  'Insufficient ingredient stock. No order or stock changes were saved.':
+    'المخزون المتاح من الخامات غير كافٍ. لم تُحفظ أي تغييرات على الطلب أو المخزون.',
+  'A recipe ingredient is inactive or unavailable.':
+    'أحد مكونات الوصفة غير نشط أو غير متاح.',
+  'An ordered product has an incomplete recipe.':
+    'وصفة أحد المنتجات المطلوبة غير مكتملة.',
+  'An ingredient replacement in the recipe is invalid.':
+    'استبدال أحد مكونات الوصفة غير صالح.',
+  item: 'منتج',
+  items: 'منتجات',
+  'Review your order': 'مراجعة الطلب',
+  'A shine in every sip': 'بريق في كل رشفة',
+  'Find Bareeq': 'فروع بريق',
+  'Confirm with café': 'تأكد من الكافيه',
   Availability: 'التوفر',
   Action: 'الإجراء',
   'Request failed': 'تعذر تنفيذ الطلب',
@@ -246,7 +257,7 @@ export const arabicCopy: Record<string, string> = {
   'Your Bareeq order.': 'طلبك من بريق.',
   'One step closer.': 'خطوة وطلبك يجهز.',
   Menu: 'القائمة',
-  'Our Menu': 'قائمتنا',
+  'Our Menu': 'المنيو',
   'Fresh bites. Brighter days.': 'لقمات طازجة وأيام أحلى.',
   All: 'الكل',
   'Cakes & Sweets': 'الحلويات',
@@ -278,4 +289,8 @@ export const arabicCopy: Record<string, string> = {
   'payment rejected': 'الدفع مرفوض',
   'awaiting receipt': 'بانتظار الإيصال',
   'awaiting payment verification': 'بانتظار مراجعة التحويل',
+  'Scan order': 'امسح كود الطلب',
+  'Track your order': 'تابع طلبك',
+  'Online ordering is temporarily unavailable. Please visit our branch.':
+    'الطلب عبر الموقع متوقف مؤقتًا. يرجى زيارة الفرع.',
 };

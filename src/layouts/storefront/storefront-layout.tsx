@@ -14,9 +14,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname().replace(/\/$/, '') || '/';
   const { cart, notice } = useCart();
   const count = cart.reduce((n, l) => n + l.quantity, 0);
+  const isMenuRoute = ['/menu', '/cakes', '/savory'].includes(path);
   const activeTab =
-    ['/menu', '/cakes', '/savory'].includes(path) ||
-    path.startsWith('/product/')
+    isMenuRoute || path.startsWith('/product/')
       ? '/menu'
       : path === '/checkout'
         ? '/cart'
@@ -29,14 +29,18 @@ export function Shell({ children }: { children: ReactNode }) {
       <div id="site-content">
         <StorefrontHeader path={path} count={count} />
         <main id="main" tabIndex={-1}>
-          <ActiveOrderTracking />
+          {path !== '/scan' && <ActiveOrderTracking />}
           {children}
         </main>
         <StorefrontFooter />
         <MobileNavigation activeTab={activeTab} count={count} />
       </div>
       <div
-        className={'toast ' + (notice ? 'visible' : '')}
+        className={
+          'toast ' +
+          (notice ? 'visible ' : '') +
+          (isMenuRoute && count > 0 ? 'toast-hide-mobile' : '')
+        }
         role="status"
         aria-live="polite"
       >

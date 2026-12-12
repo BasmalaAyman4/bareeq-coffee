@@ -5,12 +5,7 @@ import type { ReactNode } from 'react';
 import { AppIcon, IconTile, type AppIconName, type IconTileTone } from './icon';
 
 export type StatCardTone =
-  | 'default'
-  | 'brand'
-  | 'success'
-  | 'warning'
-  | 'danger'
-  | 'info';
+  'default' | 'brand' | 'success' | 'warning' | 'danger' | 'info';
 
 const CARD_TONES: Record<StatCardTone, string> = {
   default: 'border-solid border-[#E7DFD8] bg-white text-[#211613]',
@@ -99,7 +94,7 @@ export function StatCard({
             isHero ? 'text-white' : 'text-[#211613]',
           )}
         >
-            {typeof value === 'number' ? formatQuantity(value, language) : value}
+          {typeof value === 'number' ? formatQuantity(value, language) : value}
         </strong>
         {rightContent}
       </div>

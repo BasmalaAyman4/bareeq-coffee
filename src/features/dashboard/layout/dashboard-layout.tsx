@@ -81,7 +81,10 @@ export function DashboardLayout({
             className="h-full w-[min(84vw,290px)] overflow-y-auto border-e border-[#E7DFD8] bg-[#F5F3F1] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            {sidebar({ mobileOpen: true, closeMobile: () => setMobileOpen(false) })}
+            {sidebar({
+              mobileOpen: true,
+              closeMobile: () => setMobileOpen(false),
+            })}
           </aside>
         </div>
       )}

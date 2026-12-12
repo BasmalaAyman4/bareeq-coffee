@@ -90,7 +90,11 @@ export function useMenuStory() {
           const drop = compact
             ? Math.min(72, Math.max(0, sceneHeight - cupRect.bottom - 20))
             : Math.min(130, sceneHeight * 0.12);
-          gsap.set(cards, { x: cardInX, rotation: isRtl ? -5 : 5, scale: 0.94 });
+          gsap.set(cards, {
+            x: cardInX,
+            rotation: isRtl ? -5 : 5,
+            scale: 0.94,
+          });
           gsap.set(cards[0], { x: 0, rotation: 0, scale: 1 });
           cards.forEach((card, i) => {
             card.inert = i !== 0;
@@ -131,7 +135,9 @@ export function useMenuStory() {
                 path: [
                   { x: 0, y: 0 },
                   {
-                    x: arcSign * (compact ? leftArc * 0.7 : window.innerWidth * 0.2),
+                    x:
+                      arcSign *
+                      (compact ? leftArc * 0.7 : window.innerWidth * 0.2),
                     y: compact ? dy * 0.2 + drop : drop,
                   },
                   {

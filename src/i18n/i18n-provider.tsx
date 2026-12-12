@@ -68,6 +68,8 @@ export function useCopy() {
   const { isArabic } = useI18n();
   return (text: string) => {
     if (!isArabic) return text;
-    return arabicCopy[text] ?? catalogArabic[text] ?? text.replace(/\bEGP\b/g, 'ج.م');
+    return (
+      arabicCopy[text] ?? catalogArabic[text] ?? text.replace(/\bEGP\b/g, 'ج.م')
+    );
   };
 }

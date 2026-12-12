@@ -12,6 +12,7 @@ import { LocationsPage } from './pages/locations';
 import { MenuPage } from './pages/menu';
 import { NotFound } from './pages/not-found';
 import { ProductPage } from './pages/product';
+import { ScanPage } from './pages/scan';
 import { usePathname } from './router';
 import { pageTitles } from './routes';
 import { I18nProvider } from './i18n/i18n-provider';
@@ -72,6 +73,8 @@ function StorefrontAndStaff({ path }: { path: string }) {
         return <CartPage key="cart" />;
       case '/checkout':
         return <CartPage key="checkout" checkout />;
+      case '/scan':
+        return <ScanPage />;
       default:
         return path.startsWith('/product/') && menu.isPending ? (
           <div className="wrap page-content" role="status">

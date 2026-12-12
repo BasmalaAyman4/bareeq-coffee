@@ -168,13 +168,7 @@ export function AppIcon({
 }
 
 export type IconTileTone =
-  | 'brand'
-  | 'solid'
-  | 'success'
-  | 'warning'
-  | 'danger'
-  | 'info'
-  | 'neutral';
+  'brand' | 'solid' | 'success' | 'warning' | 'danger' | 'info' | 'neutral';
 
 const TILE_TONES: Record<IconTileTone, string> = {
   brand: 'bg-[#F7ECE9] text-[#741F28]',

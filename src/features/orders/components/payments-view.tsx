@@ -51,8 +51,7 @@ export function PaymentsView({
     () =>
       permittedOrders.filter(
         (o) =>
-          o.payment_method === 'instapay' &&
-          o.status !== 'awaiting_receipt',
+          o.payment_method === 'instapay' && o.status !== 'awaiting_receipt',
       ),
     [permittedOrders],
   );
@@ -407,7 +406,10 @@ export function PaymentsView({
         <DataTable
           className="!rounded-none !border-0 !shadow-none"
           rows={logRows.slice(0, 20)}
-          empty={label('لا توجد عمليات مراجعة بعد.', 'No reviewed payments yet.')}
+          empty={label(
+            'لا توجد عمليات مراجعة بعد.',
+            'No reviewed payments yet.',
+          )}
           columns={[
             {
               key: 'order',
@@ -436,7 +438,9 @@ export function PaymentsView({
             {
               key: 'amount',
               header: label('المبلغ', 'Amount'),
-              cell: (o: any) => <strong>{tr(money(o.total_minor, o.currency))}</strong>,
+              cell: (o: any) => (
+                <strong>{tr(money(o.total_minor, o.currency))}</strong>
+              ),
             },
             {
               key: 'method',

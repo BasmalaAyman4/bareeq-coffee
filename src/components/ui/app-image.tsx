@@ -20,10 +20,7 @@ const SIZE_CLASSES: Record<NonNullable<AppImageProps['size']>, string> = {
   full: 'size-full',
 };
 
-const ROUNDED_CLASSES: Record<
-  NonNullable<AppImageProps['rounded']>,
-  string
-> = {
+const ROUNDED_CLASSES: Record<NonNullable<AppImageProps['rounded']>, string> = {
   lg: 'rounded-lg',
   xl: 'rounded-xl',
   '2xl': 'rounded-2xl',

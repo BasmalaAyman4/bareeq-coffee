@@ -200,32 +200,51 @@ export function useCheckout({
     setQuote(null);
     setValidationAttempted(false);
   }
+  async function persistAndSubmit(activeQuote: { quote_hash: string }) {
+    const saved = {
+      order: { ...payload(), quote_hash: activeQuote.quote_hash },
+      key: crypto.randomUUID(),
+      token: secret(),
+    };
+    // Persist before sending; retries after a crash reuse the same request and key.
+    try {
+      localStorage.setItem(PENDING, JSON.stringify(saved));
+    } catch {
+      throw new Error(
+        'Browser storage is unavailable. Enable it before placing an order so retries remain safe.',
+      );
+    }
+    setPending(saved);
+    await submit(saved);
+  }
+  function validatePaymentReady() {
+    if (method === 'instapay') {
+      if (!transferDetails)
+        throw new Error('InstaPay is unavailable. Please choose cash.');
+      const invalidReceipt = receiptError(receiptFile);
+      if (invalidReceipt) throw new Error(invalidReceipt);
+    }
+  }
   function place() {
     return run(async () => {
       if (!validateDetails()) return;
       if (!canOrder || !quote)
         throw new Error('Review your current order total first.');
-      if (method === 'instapay') {
-        if (!transferDetails)
-          throw new Error('InstaPay is unavailable. Please choose cash.');
-        const invalidReceipt = receiptError(receiptFile);
-        if (invalidReceipt) throw new Error(invalidReceipt);
-      }
-      const saved = {
-        order: { ...payload(), quote_hash: quote.quote_hash },
-        key: crypto.randomUUID(),
-        token: secret(),
-      };
-      // Persist before sending; retries after a crash reuse the same request and key.
-      try {
-        localStorage.setItem(PENDING, JSON.stringify(saved));
-      } catch {
+      validatePaymentReady();
+      await persistAndSubmit(quote);
+    });
+  }
+  function confirmOrder() {
+    return run(async () => {
+      if (!validateDetails()) return;
+      if (!canOrder)
         throw new Error(
-          'Browser storage is unavailable. Enable it before placing an order so retries remain safe.',
+          'Remove unavailable items or choose their required size.',
         );
-      }
-      setPending(saved);
-      await submit(saved);
+      validatePaymentReady();
+      const activeQuote = quote ?? (await api('quote', { order: payload() }));
+      if (!quote) setQuote(activeQuote);
+      await persistAndSubmit(activeQuote);
     });
   }
   const hasReceipt = order && !['awaiting_receipt'].includes(order.status);
@@ -276,6 +295,7 @@ export function useCheckout({
     run,
     submit,
     place,
+    confirmOrder,
     hasReceipt,
     receiptFile,
     setReceiptFile,

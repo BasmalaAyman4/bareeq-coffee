@@ -58,7 +58,11 @@ export function InventoryError({
       'البيانات اتغيرت. حدّثي الصفحة وافتحي السجل مرة أخرى.',
       'This record changed. Reload and open it again.',
     ],
-    ['STOCK_CHANGED', 'تغير رصيد المخزون. أغلق النافذة وأعد فتحها بعد التحديث.', 'Stock or valuation changed. Refresh and reopen the form.'],
+    [
+      'STOCK_CHANGED',
+      'تغير رصيد المخزون. أغلق النافذة وأعد فتحها بعد التحديث.',
+      'Stock or valuation changed. Refresh and reopen the form.',
+    ],
     [
       'INVALID_RECEIVED_QUANTITY',
       'الكمية المستلمة لازم تكون أكبر من صفر ولا تتجاوز المتبقي.',
@@ -184,7 +188,9 @@ export function InventoryPager({
 
 export function InventoryLoading() {
   const { label } = useInventoryLabels();
-  return <LoadingState label={label('جاري تحميل البيانات…', 'Loading records…')} />;
+  return (
+    <LoadingState label={label('جاري تحميل البيانات…', 'Loading records…')} />
+  );
 }
 
 export function FormActions({
@@ -208,7 +214,13 @@ export function FormActions({
           {cancelLabel || label('إلغاء', 'Cancel')}
         </UIButton>
       )}
-      <UIButton type="submit" tone="primary" leadingIcon="check" loading={busy} disabled={disabled}>
+      <UIButton
+        type="submit"
+        tone="primary"
+        leadingIcon="check"
+        loading={busy}
+        disabled={disabled}
+      >
         {busy
           ? label('جارٍ الحفظ…', 'Saving…')
           : children || label('حفظ', 'Save')}
@@ -270,16 +282,21 @@ export function statusBadgeTone(status: string): StatusTone {
   }
 }
 
-export function exportCsv(filename: string, headers: string[], rows: (string | number)[][]) {
+export function exportCsv(
+  filename: string,
+  headers: string[],
+  rows: (string | number)[][],
+) {
   const escape = (val: string | number) => {
     const str = String(val ?? '');
     return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
   };
   const csv =
     '\uFEFF' +
-    [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join(
-      '\n',
-    );
+    [
+      headers.map(escape).join(','),
+      ...rows.map((r) => r.map(escape).join(',')),
+    ].join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

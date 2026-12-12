@@ -120,7 +120,9 @@ export function DashboardHeader({
               tone="secondary"
               size="icon"
               leadingIcon="bell"
-              onClick={() => setView(pendingPayments > 0 ? 'payments' : 'orders')}
+              onClick={() =>
+                setView(pendingPayments > 0 ? 'payments' : 'orders')
+              }
               aria-label={label('الإشعارات', 'Notifications')}
               title={
                 pendingPayments > 0

@@ -34,11 +34,7 @@ export function Field({
       {label && (
         <span className="inline-flex items-center gap-1.5">
           {labelIcon && (
-            <AppIcon
-              name={labelIcon}
-              size={14}
-              className="text-[#741F28]"
-            />
+            <AppIcon name={labelIcon} size={14} className="text-[#741F28]" />
           )}
           <span>{label}</span>
           {required && (

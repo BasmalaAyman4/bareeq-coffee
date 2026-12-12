@@ -54,9 +54,21 @@ test('stock entry conversions, costing, permissions and physical adjustments', a
     reason: 'Initial count',
     confirmed: true,
   };
-  const lidsOpening = { ...payload, item_id: lids.id, unit_id: 'piece', quantity: '100', unit_cost_minor: '0.25' };
-  await assert.rejects(run('opening', { ...lidsOpening, quantity: '100.5' }), /INVALID_QUANTITY/);
-  await assert.rejects(run('opening', { ...lidsOpening, quantity: '0' }), /OPENING_STOCK_ALREADY_RECORDED_OR_INVALID/);
+  const lidsOpening = {
+    ...payload,
+    item_id: lids.id,
+    unit_id: 'piece',
+    quantity: '100',
+    unit_cost_minor: '0.25',
+  };
+  await assert.rejects(
+    run('opening', { ...lidsOpening, quantity: '100.5' }),
+    /INVALID_QUANTITY/,
+  );
+  await assert.rejects(
+    run('opening', { ...lidsOpening, quantity: '0' }),
+    /OPENING_STOCK_ALREADY_RECORDED_OR_INVALID/,
+  );
   const lidsResult = await run('opening', lidsOpening);
   assert.equal(Number(lidsResult.quantity_change), 100);
   assert.equal(Number(lidsResult.value_change_minor), 25);

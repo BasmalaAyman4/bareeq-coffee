@@ -61,6 +61,32 @@ test('storefront tracking keeps same-site active orders and rejects unrelated QR
     tracking.getActiveTracking().map(({ token }) => token),
     [second],
   );
+  assert.equal(
+    tracking.extractTrackingToken(
+      'https://basmalaayman4.github.io/bareeq-coffee/track-order/' + first,
+      site,
+      'https://basmalaayman4.github.io/bareeq-coffee/',
+    ),
+    first,
+  );
+  assert.equal(
+    tracking.extractTrackingToken('/track-order/#' + second, site),
+    second,
+  );
+  assert.equal(tracking.extractTrackingToken(first.toUpperCase(), site), first);
+  assert.equal(
+    tracking.extractTrackingToken(
+      'https://other.test/track-order/' + first,
+      site,
+    ),
+    null,
+  );
+  assert.equal(tracking.normalizeOrderNumberInput(' #025 '), '25');
+  assert.equal(tracking.normalizeOrderNumberInput('٠٢٥'), '25');
+  assert.equal(tracking.normalizeOrderNumberInput('0'), null);
+  assert.equal(tracking.normalizeOrderNumberInput('abc'), null);
+  tracking.rememberOrderNumber(second, '025');
+  assert.equal(tracking.findCachedTokenByOrderNumber('25'), second);
 });
 
 const capabilities = {};

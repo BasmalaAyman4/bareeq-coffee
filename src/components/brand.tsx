@@ -15,6 +15,50 @@ export function Brand() {
   );
 }
 
+export function BrandMobileWordmark() {
+  return (
+    <span className="brand-wordmark-mobile" aria-hidden="true">
+      <svg
+        viewBox="0 0 132 62"
+        className="h-[46px] w-auto overflow-visible"
+        fill="none"
+      >
+        <text
+          x="66"
+          y="29"
+          textAnchor="middle"
+          fill="#741f28"
+          fontFamily="var(--font-ui)"
+          fontSize="30"
+          fontWeight="700"
+          letterSpacing="-1.2"
+        >
+          bareeq
+        </text>
+        <path
+          d="M111 4.5 112.4 7.8 115.7 9.2 112.4 10.6 111 13.9 109.6 10.6 106.3 9.2 109.6 7.8Z"
+          fill="#741f28"
+        />
+        <path
+          d="M119.5 6.5 120.4 8.6 122.5 9.5 120.4 10.4 119.5 12.5 118.6 10.4 116.5 9.5 118.6 8.6Z"
+          fill="#741f28"
+        />
+        <text
+          x="66"
+          y="54"
+          textAnchor="middle"
+          fill="#741f28"
+          fontFamily="var(--font-ui)"
+          fontSize="22"
+          fontWeight="600"
+        >
+          بريق
+        </text>
+      </svg>
+    </span>
+  );
+}
+
 export function BrandWordmark({
   name = 'bareeq',
   subtitle,

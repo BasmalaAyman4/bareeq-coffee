@@ -10,5 +10,6 @@ export const pageTitles: Record<string, string> = {
   '/locations': 'Locations',
   '/cart': 'Your bag',
   '/checkout': 'Review your order',
+  '/scan': 'Scan order',
   '/track-order': 'Track your order',
 };

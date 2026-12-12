@@ -52,11 +52,7 @@ export function PageHeader({
                     {crumb.label}
                   </button>
                 ) : (
-                  <span
-                    className={cn(
-                      isLast && 'font-bold text-[#741F28]',
-                    )}
-                  >
+                  <span className={cn(isLast && 'font-bold text-[#741F28]')}>
                     {crumb.label}
                   </span>
                 )}
@@ -74,10 +70,7 @@ export function PageHeader({
               aria-label={isArabic ? 'رجوع' : 'Back'}
               className="mt-0.5 inline-flex size-9 shrink-0 appearance-none cursor-pointer items-center justify-center rounded-xl border border-solid border-[#E5DDD6] bg-white text-[#4B1519] transition hover:border-[#741F28]/40 hover:bg-[#FAF7F4]"
             >
-              <AppIcon
-                name={isArabic ? 'arrowRight' : 'arrowLeft'}
-                size={16}
-              />
+              <AppIcon name={isArabic ? 'arrowRight' : 'arrowLeft'} size={16} />
             </button>
           )}
           {icon && <IconTile icon={icon} tone="brand" size="md" />}

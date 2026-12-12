@@ -13,7 +13,7 @@ export function OrderAmounts({
   totalMinor: number;
   currency?: string;
 }) {
-const tr = useCopy();
+  const tr = useCopy();
   const money = useMoney(currency);
 
   const { isArabic } = useI18n();

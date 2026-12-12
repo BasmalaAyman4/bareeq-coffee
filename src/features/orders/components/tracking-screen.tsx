@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bell, Check, Coffee, Share, Volume2, X } from 'lucide-react';
+import { Bell, Check, Coffee, QrCode, Share, Volume2, X } from 'lucide-react';
 import { Dialog } from '@/components/ui/modal';
 import { UIButton } from '@/components/ui/button';
 import Link from '@/router';
@@ -301,6 +301,15 @@ export function TrackingScreen({
             {l('Loading your order…', 'بنحمّل طلبك…')}
           </p>
         )}
+        <div className="mt-5 flex justify-center md:hidden">
+          <Link
+            href="/scan"
+            className="inline-flex min-h-10 items-center gap-2 rounded-full border border-bareeq-burgundy/20 bg-white/80 px-4 text-xs font-semibold text-bareeq-burgundy transition hover:bg-white"
+          >
+            <QrCode size={15} aria-hidden />
+            {l('Scan another receipt', 'امسح كود طلب آخر')}
+          </Link>
+        </div>
       </div>
       <Dialog
         placement="sheet"

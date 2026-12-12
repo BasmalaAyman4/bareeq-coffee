@@ -268,6 +268,20 @@ Deno.serve(async (req) => {
         }
         break;
       }
+      case 'buzzer_track_number': {
+        object(body, ['action', 'number'], ['number']);
+        const rawNumber = String(body.number).trim();
+        if (!/^[0-9]{1,12}$/.test(rawNumber)) throw new Error('NOT_FOUND');
+        const orderNumber = Number(rawNumber);
+        if (!Number.isSafeInteger(orderNumber) || orderNumber <= 0)
+          throw new Error('NOT_FOUND');
+        await limit('buzzer:number:' + ip, 30);
+        result = await rpc('bareeq_buzzer_public_by_number', {
+          p_number: orderNumber,
+        });
+        if (!result) throw new Error('NOT_FOUND');
+        break;
+      }
       case 'buzzer_receipt':
       case 'buzzer_details':
       case 'buzzer_transition': {
