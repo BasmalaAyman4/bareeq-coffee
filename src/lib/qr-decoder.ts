@@ -1,8 +1,7 @@
 import jsQR from 'jsqr';
 
 /**
- * Decodes a QR code from RGBA pixel data. Loaded lazily only when native
- * BarcodeDetector is unavailable.
+ * Decodes a QR code from RGBA pixel data in the live scanner.
  */
 export function decodeQrImageData(
   data: Uint8ClampedArray,
