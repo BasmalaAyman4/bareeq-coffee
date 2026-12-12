@@ -2,8 +2,7 @@ import { useCart } from '@/features/cart/hooks/use-cart';
 import { useMenu, useProducts } from '@/features/catalog/hooks/use-menu';
 import { PENDING, secret } from '@/features/checkout/model';
 import { api } from '@/services/api';
-import { config } from '@/lib/supabase';
-import { checkoutErrors, normalizePhone, receiptError } from '../validation';
+import { checkoutErrors, normalizePhone } from '../validation';
 import { useEffect, useRef, useState } from 'react';
 export function useCheckout({
   checkout = false,
@@ -28,7 +27,6 @@ export function useCheckout({
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const lock = useRef(false);
-  const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [confirmationOpen, setConfirmationOpen] = useState(false);
   const [validationAttempted, setValidationAttempted] = useState(false);
   const formRef = useRef<HTMLFormElement | null>(null);
@@ -52,10 +50,39 @@ export function useCheckout({
     return true;
   }
   const selectedBranch = branch || menu.data?.branches[0]?.id || '';
-  const transferDetails =
-    menu.data?.branches
-      .find((b) => b.id === selectedBranch)
-      ?.instapay_details?.trim() ?? '';
+  const methodKey = selectedBranch + ':' + fulfillment;
+  const hasItems = cart.length > 0;
+  const [methodAvailability, setMethodAvailability] = useState<{
+    key: string;
+    cash: boolean;
+    instapay: boolean;
+  } | null>(null);
+  const paymentMethods =
+    methodAvailability?.key === methodKey ? methodAvailability : null;
+  useEffect(() => {
+    if (!hasItems || staff || !selectedBranch) return;
+    let current = true;
+    void api<{ cash: boolean; instapay: boolean }>('checkout_methods', {
+      branch_id: selectedBranch,
+      fulfillment,
+    }).then(
+      (methods) => {
+        if (current) setMethodAvailability({ key: methodKey, ...methods });
+      },
+      () => {
+        if (current)
+          setMethodAvailability({
+            key: methodKey,
+            cash: false,
+            instapay: false,
+          });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [hasItems, staff, selectedBranch, fulfillment, methodKey]);
+
   useEffect(() => {
     try {
       const saved = localStorage.getItem(PENDING);
@@ -147,49 +174,7 @@ export function useCheckout({
       localStorage.setItem(PENDING, JSON.stringify(next));
     } catch {}
     clear();
-    if (
-      result.payment_method === 'instapay' &&
-      result.status === 'awaiting_receipt'
-    ) {
-      try {
-        await uploadReceipt(result, next);
-      } catch (error) {
-        setOrder(result);
-        throw error;
-      }
-    } else {
-      setOrder(result);
-      setConfirmationOpen(true);
-    }
-  }
-  async function uploadReceipt(target?: any, saved = pending) {
-    target ??= await api('order', { id: order.id, token: saved.token });
-    if (target.status !== 'awaiting_receipt') {
-      setOrder(target);
-      setConfirmationOpen(true);
-      return;
-    }
-    const invalid = receiptError(receiptFile);
-    if (invalid) throw new Error(invalid);
-    const response = await fetch(config.url + '/functions/v1/bareeq-api', {
-      method: 'POST',
-      signal: AbortSignal.timeout(45000),
-      headers: {
-        apikey: config.key,
-        'Content-Type': receiptFile!.type,
-        'x-order-id': target.id,
-        'x-order-token': saved.token,
-      },
-      body: receiptFile,
-    });
-    const result = await response.json();
-    if (!response.ok)
-      throw new Error(
-        result.error ??
-          'Receipt upload failed. Retry below; do not transfer again.',
-      );
     setOrder(result);
-    setReceiptFile(null);
     setConfirmationOpen(true);
   }
   function dismissConfirmation() {
@@ -217,20 +202,11 @@ export function useCheckout({
     setPending(saved);
     await submit(saved);
   }
-  function validatePaymentReady() {
-    if (method === 'instapay') {
-      if (!transferDetails)
-        throw new Error('InstaPay is unavailable. Please choose cash.');
-      const invalidReceipt = receiptError(receiptFile);
-      if (invalidReceipt) throw new Error(invalidReceipt);
-    }
-  }
   function place() {
     return run(async () => {
       if (!validateDetails()) return;
       if (!canOrder || !quote)
         throw new Error('Review your current order total first.');
-      validatePaymentReady();
       await persistAndSubmit(quote);
     });
   }
@@ -241,13 +217,11 @@ export function useCheckout({
         throw new Error(
           'Remove unavailable items or choose their required size.',
         );
-      validatePaymentReady();
       const activeQuote = quote ?? (await api('quote', { order: payload() }));
       if (!quote) setQuote(activeQuote);
       await persistAndSubmit(activeQuote);
     });
   }
-  const hasReceipt = order && !['awaiting_receipt'].includes(order.status);
 
   return {
     checkout,
@@ -269,6 +243,7 @@ export function useCheckout({
     setBranch,
     method,
     setMethod,
+    paymentMethods,
     fulfillment,
     setFulfillment,
     quote,
@@ -296,11 +271,6 @@ export function useCheckout({
     submit,
     place,
     confirmOrder,
-    hasReceipt,
-    receiptFile,
-    setReceiptFile,
-    transferDetails,
-    uploadReceipt,
     confirmationOpen,
     setConfirmationOpen,
     dismissConfirmation,

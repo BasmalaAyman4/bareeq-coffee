@@ -2392,4 +2392,207 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
       );
     },
   );
+  await migration('20261212221500_instapay_on_collection.sql');
+  await t.test(
+    'collection checkout creates no InstaPay payment until authorized collection',
+    async () => {
+      await db.query(
+        'update public.staff_roles set active=true where user_id=$1',
+        [ids.cashier],
+      );
+      await db.query(
+        'update public.organization_memberships set active=true where user_id=$1',
+        [ids.cashier],
+      );
+      await db.query(
+        'insert into auth.sessions(id,user_id) values($1,$1) on conflict do nothing',
+        [ids.cashier],
+      );
+      await db.query(
+        'insert into public.membership_branches(organization_id,user_id,branch_id) values($1,$2,$3) on conflict do nothing',
+        [org, ids.cashier, ids.branch],
+      );
+      const item = await cmd('item.save', {
+        sku: 'collection-test',
+        name: 'Collection test beans',
+        base_unit: 'g',
+      });
+      await cmd('opening', {
+        branch_id: ids.branch,
+        item_id: item.id,
+        quantity: '100',
+        unit_cost_minor: '2',
+        reason: 'Opening',
+      });
+      await db.exec(
+        "insert into public.products(id,slug,name,category_id,price_minor) values('collection-test','collection-test','Collection test coffee','coffee',10000)",
+      );
+      await recipe('collection-test', [{ item_id: item.id, quantity: '18.5' }]);
+      const stock = async () =>
+        Number(
+          (
+            await db.query(
+              'select quantity from public.stock_balances where item_id=$1 and branch_id=$2',
+              [item.id, ids.branch],
+            )
+          ).rows[0].quantity,
+        );
+      const edge = localBareeqEdge(
+        (name, args) => asRole('service_role', null, () => rpc(name, args)),
+        ids.cashier,
+      );
+      const base = {
+        branch_id: ids.branch,
+        source: 'web',
+        fulfillment: 'takeaway',
+        customer_name: 'Test customer',
+        phone: '01012345678',
+        payment_method: 'instapay',
+        items: [
+          {
+            product_id: 'collection-test',
+            quantity: 1,
+            variant_id: null,
+            modifier_ids: [],
+          },
+        ],
+      };
+      const setup = await edge(
+        'checkout_methods',
+        { branch_id: ids.branch, fulfillment: 'takeaway' },
+        false,
+      );
+      assert.deepEqual(setup, { cash: true, instapay: true });
+      const quote = await edge('quote', { order: base }, false);
+      assert.equal(quote.instapay_details, undefined);
+      const request = {
+        order: { ...base, quote_hash: quote.quote_hash },
+        key: crypto.randomUUID(),
+        token: 'b'.repeat(64),
+      };
+      const before = await stock();
+      const order = await edge('create', request, false);
+      assert.equal(order.status, 'new');
+      assert.equal(order.payment_collection_mode, 'on_delivery');
+      assert.equal(order.payment_method, 'instapay');
+      assert.equal((await edge('create', request, false)).id, order.id);
+      const paymentCount = async () =>
+        Number(
+          (
+            await db.query(
+              'select count(*) n from public.payments where order_id=$1',
+              [order.id],
+            )
+          ).rows[0].n,
+        );
+      assert.equal(await paymentCount(), 0);
+      assert.equal(await stock(), before);
+      for (const user of [ids.cashier, ids.owner]) {
+        const visible = await asRole('authenticated', user, () =>
+          db.query('select payment_method from public.orders where id=$1', [
+            order.id,
+          ]),
+        );
+        assert.equal(visible.rows[0]?.payment_method, 'instapay');
+      }
+      await assert.rejects(
+        edge('collect_payment', { id: order.id }),
+        /INVALID_COLLECTION_STATE/,
+      );
+      await transition(order.id, 'accepted');
+      await transition(order.id, 'preparing');
+      assert.equal(await stock(), before - 18.5);
+      await transition(order.id, 'ready');
+      await assert.rejects(
+        edge('collect_payment', { id: order.id }, false),
+        /UNAUTHENTICATED/,
+      );
+      await assert.rejects(
+        transition(order.id, 'completed'),
+        /PAYMENT_NOT_COLLECTED/,
+      );
+      const day = (
+        await db.query(
+          "select (now() at time zone 'Africa/Cairo')::date::text as day",
+        )
+      ).rows[0].day;
+      const reported = async () =>
+        Number(
+          (
+            await asRole('service_role', null, () =>
+              rpc('bareeq_report', [day, ids.branch, ids.owner, ids.owner]),
+            )
+          ).collected_instapay_minor,
+        );
+      const beforeCollection = await reported();
+      const collected = await edge('collect_payment', { id: order.id });
+      const retry = await edge('collect_payment', {
+        id: order.id,
+        reference: 'later retry',
+      });
+      assert.deepEqual(collected, retry);
+      assert.equal(collected.status, 'collected');
+      assert.equal(await paymentCount(), 1);
+      assert.equal(
+        await reported(),
+        beforeCollection + Number(order.total_minor),
+      );
+      await transition(order.id, 'completed');
+      assert.equal(await stock(), before - 18.5);
+      const cash = await create({
+        source: 'web',
+        fulfillment: 'takeaway',
+        payment: 'cash',
+        product: 'collection-test',
+      });
+      assert.equal(cash.status, 'new');
+      assert.equal(cash.payment_collection_mode, 'on_delivery');
+      assert.equal(
+        (
+          await db.query(
+            'select status from public.payments where order_id=$1',
+            [cash.id],
+          )
+        ).rows[0].status,
+        'unpaid',
+      );
+
+      await db.query(
+        'update public.branch_profiles set delivery_enabled=true where branch_id=$1',
+        [ids.branch2],
+      );
+      const delivery = {
+        ...base,
+        branch_id: ids.branch2,
+        fulfillment: 'delivery',
+        address: '10 Test Street',
+        items: [{ ...base.items[0], product_id: 'untracked' }],
+      };
+      const deliveryQuote = await edge('quote', { order: delivery }, false);
+      assert.equal(Number(deliveryQuote.delivery_minor), 3000);
+      const deliveryOrder = await edge(
+        'create',
+        {
+          order: { ...delivery, quote_hash: deliveryQuote.quote_hash },
+          key: crypto.randomUUID(),
+          token: 'c'.repeat(64),
+        },
+        false,
+      );
+      assert.equal(deliveryOrder.status, 'new');
+      assert.equal(deliveryOrder.payment_method, 'instapay');
+      await assert.rejects(
+        edge('collect_payment', { id: deliveryOrder.id }),
+        /FORBIDDEN/,
+      );
+      await db.query(
+        'delete from private.suspended_checkout_payment_details where branch_id=$1',
+        [ids.branch2],
+      );
+      await assert.rejects(
+        edge('quote', { order: delivery }, false),
+        /PAYMENT_METHOD_UNAVAILABLE/,
+      );
+    },
+  );
 });

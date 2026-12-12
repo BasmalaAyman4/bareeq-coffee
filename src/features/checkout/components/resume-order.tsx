@@ -34,7 +34,7 @@ export function ResumeOrder({
                 token: pending.token,
               });
               setOrder(result);
-              setConfirmationOpen(result.status !== 'awaiting_receipt');
+              setConfirmationOpen(true);
             } else await submit(pending);
           })
         }

@@ -243,7 +243,9 @@ export function OrderDetailsModal({
             <div className="flex flex-wrap gap-2">
               {selected.payment_collection_mode === 'on_delivery' &&
                 ['ready', 'completed'].includes(selected.status) &&
-                paymentStatus(selected) === 'unpaid' && (
+                (paymentStatus(selected) === 'unpaid' ||
+                  (selected.payment_method === 'instapay' &&
+                    !paymentStatus(selected))) && (
                   <UIButton
                     disabled={busy}
                     onClick={() => collectPayment(selected)}

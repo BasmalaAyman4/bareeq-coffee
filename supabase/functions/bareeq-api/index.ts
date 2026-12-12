@@ -339,6 +339,21 @@ Deno.serve(async (req) => {
         result = { publicKey: runtime.vapid_public ?? '' };
         break;
       }
+      case 'checkout_methods': {
+        object(
+          body,
+          ['action', 'branch_id', 'fulfillment'],
+          ['branch_id', 'fulfillment'],
+        );
+        const fulfillment = text(body.fulfillment, 20, 1);
+        if (!['takeaway', 'dine_in', 'delivery'].includes(fulfillment))
+          throw new Error('INVALID_FULFILLMENT');
+        result = await rpc('bareeq_checkout_methods', {
+          p_branch: uuid(body.branch_id),
+          p_fulfillment: fulfillment,
+        });
+        break;
+      }
       case 'quote': {
         object(body, ['action', 'order'], ['order']);
         const p = checkout(body.order);

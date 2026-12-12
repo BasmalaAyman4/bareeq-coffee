@@ -97,7 +97,7 @@ test('POS cards show accepted cart quantities and disable unavailable additions'
   );
   assert.equal(stepper(render(lines)).canIncrease, false);
 });
-function fixture(uploadFails = false) {
+function fixture(createFails = false) {
   const values = [];
   let cursor = 0;
   let cleared = 0;
@@ -109,18 +109,16 @@ function fixture(uploadFails = false) {
     setItem: (key, value) => storage.set(key, value),
     removeItem: (key) => storage.delete(key),
   };
-  let status = 'awaiting_receipt';
-  const order = () => ({
+  let shouldFail = createFails;
+  const order = (method) => ({
     id: 'order-id',
     number: 123,
-    status,
-    payment_method: 'instapay',
+    status: 'new',
+    payment_method: method,
+    payment_collection_mode: 'on_delivery',
   });
   globalThis.fetch = async () => {
-    calls.push('upload');
-    if (uploadFails) throw new Error('Connection interrupted');
-    status = 'awaiting_payment_verification';
-    return { ok: true, json: async () => order() };
+    assert.fail('Checkout must not upload a payment receipt');
   };
   const hook = load('src/features/checkout/hooks/use-checkout.ts', {
     react: {
@@ -142,7 +140,9 @@ function fixture(uploadFails = false) {
     },
     '@/features/cart/hooks/use-cart': {
       useCart: () => ({
-        cart: [{ id: 'coffee', modifier_ids: [], quantity: 1 }],
+        cart: [
+          { id: 'coffee', variant_id: null, modifier_ids: [], quantity: 1 },
+        ],
         clear: () => {
           cleared++;
         },
@@ -175,7 +175,9 @@ function fixture(uploadFails = false) {
       api: async (action, body) => {
         calls.push(action);
         requests.push({ action, body });
-        return order();
+        if (action === 'quote') return { quote_hash: 'test-quote' };
+        if (shouldFail) throw new Error('Connection interrupted');
+        return order(body.order.payment_method);
       },
     },
     '../validation': validation,
@@ -195,40 +197,40 @@ function fixture(uploadFails = false) {
     requests,
     storage,
     cleared: () => cleared,
-    setStatus: (next) => {
-      status = next;
+    recover: () => {
+      shouldFail = false;
     },
   };
 }
-const receipt = { size: 100, type: 'image/png' };
-test('InstaPay cannot create an order without a receipt', async () => {
+test('InstaPay creates an unpaid collection order without a receipt upload', async () => {
   const f = fixture();
   await f.render().place();
-  assert.deepEqual(f.calls, []);
-  assert.match(f.render().error, /Upload your InstaPay receipt/);
-});
-test('receipt upload completes before the success modal opens', async () => {
-  const f = fixture();
-  f.render().setReceiptFile(receipt);
-  await f.render().place();
-  assert.deepEqual(f.calls, ['create', 'upload']);
+  assert.deepEqual(f.calls, ['create']);
+  assert.equal(f.requests[0].body.order.payment_method, 'instapay');
+  assert.equal(f.render().order.status, 'new');
+  assert.equal(f.render().order.payment_collection_mode, 'on_delivery');
   assert.equal(f.render().confirmationOpen, true);
-  assert.equal(f.render().order.status, 'awaiting_payment_verification');
   assert.equal(f.cleared(), 1);
   f.render().dismissConfirmation();
   assert.equal(f.storage.size, 0);
 });
-test('failed upload keeps the existing order and retry never creates another order', async () => {
-  const f = fixture(true);
-  f.render().setReceiptFile(receipt);
+test('Cash uses the same confirmation flow', async () => {
+  const f = fixture();
+  f.render().setMethod('cash');
   await f.render().place();
-  assert.equal(f.render().confirmationOpen, false);
-  assert.equal(JSON.parse(f.storage.get('pending')).id, 'order-id');
+  assert.deepEqual(f.calls, ['create']);
+  assert.equal(f.render().order.payment_method, 'cash');
+  assert.equal(f.render().confirmationOpen, true);
+});
+test('failed creation retries the saved order with the original key', async () => {
+  const f = fixture(true);
+  await f.render().place();
+  const saved = JSON.parse(f.storage.get('pending'));
   assert.match(f.render().error, /Connection interrupted/);
-  // The upload can have reached the server even if its response was lost.
-  f.setStatus('awaiting_payment_verification');
-  await f.render().uploadReceipt();
-  assert.deepEqual(f.calls, ['create', 'upload', 'order']);
+  f.recover();
+  await f.render().submit(saved);
+  assert.deepEqual(f.calls, ['create', 'create']);
+  assert.deepEqual(f.requests[0].body, f.requests[1].body);
   assert.equal(f.render().confirmationOpen, true);
 });
 test('frontend accepts Arabic digits and rejects an invalid Egyptian prefix', () => {
@@ -272,7 +274,6 @@ test('delivery adds exactly EGP 30 and changing to collection removes the fee an
 });
 test('delivery address stays in the saved order for safe retries', async () => {
   const f = fixture();
-  f.render().setReceiptFile(receipt);
   f.render().setFulfillment('delivery');
   f.render().setAddress('10 Test Street, apartment 2');
   await f.render().place();
@@ -284,9 +285,67 @@ test('delivery address stays in the saved order for safe retries', async () => {
 });
 test('confirmOrder quotes and places an order in a single action when no quote exists yet', async () => {
   const f = fixture();
-  f.render().setReceiptFile(receipt);
   f.render().setQuote(null);
   await f.render().confirmOrder();
-  assert.deepEqual(f.calls, ['quote', 'create', 'upload']);
+  assert.deepEqual(f.calls, ['quote', 'create']);
   assert.equal(f.render().confirmationOpen, true);
+});
+
+test('checkout shows contextual collection instructions and a text-only submit button', () => {
+  const jsx = (type, props) => ({ type, props });
+  const { CheckoutForm } = load(
+    'src/features/checkout/components/checkout-form.tsx',
+    {
+      'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
+      'lucide-react': {},
+      '@/components/ui/select': { Select: 'select' },
+      '@/data/site.json': { default: { currency: 'EGP' } },
+      '@/i18n/i18n-provider': { useI18n: () => ({ isArabic: false }) },
+      '@/lib/number-format': { formatCurrency: () => '10.00 EGP' },
+      '../validation': validation,
+    },
+  );
+  const nodes = (node) =>
+    Array.isArray(node)
+      ? node.flatMap(nodes)
+      : node?.props
+        ? [node, ...nodes(node.props.children)]
+        : [];
+  const content = (node) =>
+    Array.isArray(node)
+      ? node.map(content).join(' ')
+      : typeof node === 'string'
+        ? node
+        : node?.props
+          ? content(node.props.children)
+          : '';
+  const render = (method, fulfillment) =>
+    CheckoutForm({
+      method,
+      fulfillment,
+      menu: {},
+      fieldErrors: {},
+      canOrder: true,
+      paymentMethods: { cash: true, instapay: true },
+    });
+  const pickup = render('instapay', 'takeaway');
+  assert.match(content(pickup), /show the confirmation to the cashier/);
+  assert.match(content(render('instapay', 'delivery')), /your delivery rider/);
+  assert.doesNotMatch(
+    content(render('cash', 'delivery')),
+    /transfer the total/,
+  );
+  const buttons = nodes(pickup).filter((node) => node.type === 'button');
+  const pay = buttons.find((node) =>
+    content(node).includes('InstaPay on collection'),
+  );
+  assert.equal(pay.props.disabled, false);
+  const submit = buttons.find((node) => node.props.type === 'submit');
+  assert.equal(content(submit), 'Confirm order 10.00 EGP');
+  assert.equal(nodes(submit).length, 3);
+  assert.ok(!nodes(pickup).some((node) => node.props.type === 'file'));
+  assert.doesNotMatch(
+    content(pickup),
+    /Freshly prepared|Secure checkout|Fast support/,
+  );
 });

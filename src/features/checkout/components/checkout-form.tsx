@@ -1,36 +1,25 @@
-import { useState } from 'react';
 import {
-  ArrowLeft,
-  ArrowRight,
   Banknote,
   Bike,
-  CheckCircle2,
   Coffee,
+  Info,
   CreditCard,
-  Headphones,
-  Leaf,
-  Loader2,
   NotebookPen,
   Phone,
-  ShieldCheck,
   ShoppingBag,
   Smartphone,
   Store,
   User,
 } from 'lucide-react';
-import { ImageUpload } from '@/components/ui/image-upload';
 import { Select } from '@/components/ui/select';
 import site from '@/data/site.json';
 import { useI18n } from '@/i18n/i18n-provider';
-import { useMoney } from '@/i18n/use-money';
 import { formatCurrency } from '@/lib/number-format';
 import type { Controller } from '../hooks/use-checkout';
 import { fieldErrorMessage, type CheckoutField } from '../validation';
 
 export function CheckoutForm(c: Controller) {
   const { isArabic } = useI18n();
-  const money = useMoney();
-  const [uploadError, setUploadError] = useState('');
   const label = (en: string, ar: string) => (isArabic ? ar : en);
 
   const change = (set: (value: string) => void, value: string) => {
@@ -87,8 +76,8 @@ export function CheckoutForm(c: Controller) {
   const paymentOptions = [
     {
       value: 'cash',
-      title: label('Cash on pickup / delivery', 'الدفع عند الاستلام'),
-      subtitle: label('Pay in cash', 'ادفع كاش عند الاستلام'),
+      title: label('Cash on collection', 'كاش عند الاستلام'),
+      subtitle: '',
       icon: Banknote,
       disabled: false,
     },
@@ -105,12 +94,16 @@ export function CheckoutForm(c: Controller) {
       : [
           {
             value: 'instapay',
-            title: label('InstaPay', 'إنستاباي'),
-            subtitle: c.transferDetails
-              ? label('Instant bank transfer', 'تحويل فوري')
-              : label('Currently unavailable', 'غير متاح حاليًا'),
+            title: label('InstaPay on collection', 'إنستا باي عند الاستلام'),
+            subtitle:
+              c.paymentMethods?.instapay || !c.paymentMethods
+                ? ''
+                : label(
+                    'Unavailable for this branch or order type',
+                    'غير متاح لهذا الفرع أو نوع الطلب',
+                  ),
             icon: Smartphone,
-            disabled: !c.transferDetails,
+            disabled: !c.paymentMethods?.instapay,
           },
         ]),
   ];
@@ -162,7 +155,6 @@ export function CheckoutForm(c: Controller) {
                 value={c.selectedBranch}
                 onChange={(event) => {
                   change(c.setBranch, event.target.value);
-                  c.setReceiptFile(null);
                 }}
               >
                 {c.menu.data?.branches.map((branch) => (
@@ -402,8 +394,6 @@ export function CheckoutForm(c: Controller) {
                     aria-checked={selected}
                     onClick={() => {
                       change(c.setMethod, value);
-                      c.setReceiptFile(null);
-                      setUploadError('');
                     }}
                     className={
                       'flex w-full items-center justify-between gap-3 rounded-2xl border border-solid px-3.5 py-3 text-start transition ' +
@@ -453,58 +443,32 @@ export function CheckoutForm(c: Controller) {
           </div>
 
           {c.method === 'instapay' && (
-            <div className="mt-3 rounded-2xl border border-solid border-[#741f28]/20 bg-[#fffcf8] p-3.5">
-              <p className="m-0 text-xs font-semibold text-[#7a5d52]">
-                {label(
-                  'InstaPay receiving number / address',
-                  'رقم أو عنوان التحويل عبر إنستاباي',
-                )}
-              </p>
-              <strong
-                className="mt-1 block whitespace-pre-wrap text-lg text-bareeq-wine"
-                dir="ltr"
-              >
-                {c.transferDetails}
-              </strong>
-              <p className="my-2 text-xs text-[#6f5349]">
-                {c.quote
+            <p className="mt-3 flex items-start gap-2 rounded-xl bg-bareeq-cream/60 px-3 py-2 text-xs text-bareeq-wine">
+              <Info
+                size={15}
+                className="mt-0.5 shrink-0 text-bareeq-burgundy"
+                aria-hidden
+              />
+              <span>
+                {c.fulfillment === 'delivery'
                   ? label(
-                      `Transfer exactly ${money(c.quote.total_minor, c.quote.currency)} and upload your receipt.`,
-                      `حوّل ${money(c.quote.total_minor, c.quote.currency)} وارفع صورة الإيصال.`,
+                      'When your order arrives, transfer the total via InstaPay and show the confirmation to your delivery rider.',
+                      'لما طلبك يوصل، حوّل المبلغ عن طريق إنستا باي وورّي المندوب تأكيد التحويل.',
                     )
                   : label(
-                      `Estimated total: ${money(c.estimatedTotal)}. Upload your receipt below.`,
-                      `الإجمالي المبدئي: ${money(c.estimatedTotal)}. ارفع صورة الإيصال بالأسفل.`,
+                      'When collecting your order, transfer the total via InstaPay and show the confirmation to the cashier.',
+                      'عند استلام طلبك، حوّل المبلغ عن طريق إنستا باي وورّي الكاشير تأكيد التحويل.',
                     )}
-              </p>
-              <ImageUpload
-                file={c.receiptFile}
-                disabled={c.busy}
-                onChange={(file) => {
-                  c.setReceiptFile(file);
-                  setUploadError('');
-                }}
-                onInvalid={setUploadError}
-                title={label(
-                  'Upload your InstaPay receipt',
-                  'ارفع صورة إيصال إنستاباي',
-                )}
-              />
-              {uploadError && (
-                <p
-                  className="mt-2 text-xs font-medium text-[#b42318]"
-                  role="alert"
-                >
-                  {uploadError}
-                </p>
+              </span>
+            </p>
+          )}
+          {!c.staff && c.paymentMethods?.cash === false && (
+            <p role="status" className="mt-2 text-xs text-bareeq-wine">
+              {label(
+                'Choose another branch or order type to continue.',
+                'اختر فرعًا أو نوع طلب آخر للمتابعة.',
               )}
-              {c.receiptFile && (
-                <p role="status" className="mt-2 text-xs text-bareeq-wine">
-                  {label('Receipt selected: ', 'تم اختيار الإيصال: ')}
-                  {c.receiptFile.name}
-                </p>
-              )}
-            </div>
+            </p>
           )}
         </section>
 
@@ -546,83 +510,24 @@ export function CheckoutForm(c: Controller) {
         {/* Confirm Order Button */}
         <button
           type="submit"
-          disabled={c.busy || !c.canOrder}
+          disabled={
+            c.busy ||
+            !c.canOrder ||
+            (!c.staff &&
+              (!c.paymentMethods?.cash ||
+                (c.method === 'instapay' && !c.paymentMethods.instapay)))
+          }
           className="flex min-h-[54px] w-full items-center justify-center gap-3 rounded-2xl border-0 bg-bareeq-burgundy px-5 text-base font-bold text-[#fff9f1] shadow-[0_10px_24px_rgba(116,31,40,0.24)] transition hover:bg-bareeq-wine disabled:opacity-55"
         >
-          {c.busy ? (
-            <Loader2 size={19} className="animate-spin" aria-hidden="true" />
-          ) : (
-            <CheckCircle2
-              size={19}
-              className="hidden lg:inline-block"
-              aria-hidden="true"
-            />
-          )}
           <span>
             {c.busy
               ? label('Confirming order…', 'جاري تأكيد الطلب…')
               : label('Confirm order', 'تأكيد الطلب')}
           </span>
-          <span
-            aria-hidden="true"
-            className="hidden h-4 w-px bg-white/30 lg:inline-block"
-          />
-          <bdi dir="ltr" className="hidden text-sm font-bold lg:inline-block">
+          <bdi dir="ltr" className="text-sm font-bold">
             {formatCurrency(activeTotalMinor / 100, activeCurrency, 'en')}
           </bdi>
-          <span className="lg:hidden" aria-hidden="true">
-            {isArabic ? <ArrowLeft size={18} /> : <ArrowRight size={18} />}
-          </span>
         </button>
-
-        {/* Desktop Trust Strip */}
-        <div className="hidden grid-cols-3 gap-3 pt-1 text-center lg:grid">
-          <div className="flex items-center justify-center gap-2 border-0 border-e border-solid border-[#e7d6cd] px-3 py-1">
-            <Leaf
-              size={17}
-              className="text-bareeq-burgundy"
-              aria-hidden="true"
-            />
-            <div className="text-start">
-              <p className="m-0 text-xs font-bold text-bareeq-wine">
-                {label('Freshly prepared', 'تحضير طازج')}
-              </p>
-              <p className="m-0 text-[11px] text-[#7a5d52]">
-                {label('Made to order', 'يُجهز طلبك فورًا بأفضل جودة')}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center justify-center gap-2 border-0 border-e border-solid border-[#e7d6cd] px-3 py-1">
-            <ShieldCheck
-              size={17}
-              className="text-bareeq-burgundy"
-              aria-hidden="true"
-            />
-            <div className="text-start">
-              <p className="m-0 text-xs font-bold text-bareeq-wine">
-                {label('Secure checkout', 'دفع آمن')}
-              </p>
-              <p className="m-0 text-[11px] text-[#7a5d52]">
-                {label('Protected details', 'معلوماتك محمية دائمًا')}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center justify-center gap-2 px-3 py-1">
-            <Headphones
-              size={17}
-              className="text-bareeq-burgundy"
-              aria-hidden="true"
-            />
-            <div className="text-start">
-              <p className="m-0 text-xs font-bold text-bareeq-wine">
-                {label('Fast support', 'دعم سريع')}
-              </p>
-              <p className="m-0 text-[11px] text-[#7a5d52]">
-                {label('Here whenever you need', 'نحن هنا لمساعدتك في أي وقت')}
-              </p>
-            </div>
-          </div>
-        </div>
       </fieldset>
     </form>
   );
