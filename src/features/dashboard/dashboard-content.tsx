@@ -1,3 +1,4 @@
+import type { OfflineRegisterController } from '@/features/counter/offline/use-offline-register';
 import { PasswordForm } from '@/features/auth/password-form';
 import { MenuEditor } from '@/features/catalog/menu-editor';
 import { CounterOrder } from '@/features/counter/counter-order';
@@ -16,8 +17,10 @@ import type { DashboardController } from './hooks/use-dashboard';
 
 export function DashboardContent({
   controller,
+  offline,
 }: {
   controller: DashboardController;
+  offline?: OfflineRegisterController;
 }) {
   const { view, founder } = controller;
   const { isArabic } = useI18n();
@@ -27,7 +30,11 @@ export function DashboardContent({
     return (
       <>
         <div hidden={view !== 'counter'}>
-          <CounterOrder />
+          <CounterOrder
+            key={controller.userId}
+            userId={controller.userId ?? undefined}
+            offline={offline}
+          />
         </div>
         {view === 'orders' && <OrdersTable {...controller} />}
         {view === 'active-orders' && <ActiveOrders {...controller} />}

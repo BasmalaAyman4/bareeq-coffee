@@ -72,3 +72,219 @@ test('overlapping builds publish complete matching files without deleting the ot
   assert.ok(['first', 'second'].includes(html));
   assert.deepEqual(fs.readdirSync(path.join(root, 'work')), []);
 });
+
+test('cashier service worker precaches the versioned shell and leaves API requests alone', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { runInNewContext } = await import('node:vm');
+  const source = (
+    await readFile(new URL('../public/sw.js', import.meta.url), 'utf8')
+  ).replace('__CASHIER_SHELL_VERSION__', 'test-build');
+  const fixtures = new Map();
+  const handlers = new Map();
+  const scope = 'https://example.test/bareeq-coffee/';
+  runInNewContext(source, {
+    self: {
+      location: new URL(scope),
+      registration: { scope },
+      addEventListener: (name, handler) => handlers.set(name, handler),
+      skipWaiting() {},
+    },
+    URL,
+    Request,
+    Response,
+    caches: {
+      open: async () => ({
+        addAll: async (requests) => {
+          for (const request of requests) {
+            assert.equal(request.credentials, 'omit');
+            fixtures.set(request.url, new Response(request.url));
+          }
+        },
+        match: async (url) => fixtures.get(url),
+      }),
+    },
+    fetch: async () => {
+      throw new Error('Disconnected');
+    },
+  });
+  let task;
+  handlers.get('install')({
+    waitUntil: (promise) => {
+      task = promise;
+    },
+  });
+  await task;
+  assert.ok(fixtures.has(scope + 'app.js?v=test-build'));
+  handlers.get('fetch')({
+    request: { method: 'GET', mode: 'navigate', url: scope + 'cashier/' },
+    respondWith: (promise) => {
+      task = promise;
+    },
+  });
+  assert.equal(await (await task).text(), scope + 'cashier/index.html');
+  for (const request of [
+    { method: 'POST', url: scope + 'cashier/' },
+    { method: 'GET', url: scope + 'rest/v1/orders' },
+    { method: 'GET', mode: 'navigate', url: scope + 'track-order/' },
+  ]) {
+    handlers.get('fetch')({
+      request,
+      respondWith: () => assert.fail('Unexpected cache interception'),
+    });
+  }
+  assert.ok(handlers.has('push'));
+  assert.ok(handlers.has('notificationclick'));
+});
+
+test('offline projection aggregates recipe requirements and refuses incomplete or expired sales', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = (
+    await readFile(
+      new URL(
+        '../src/features/counter/offline/sale-journal.ts',
+        import.meta.url,
+      ),
+      'utf8',
+    )
+  ).replace(
+    './catalog-storage',
+    new URL(
+      '../src/features/counter/offline/catalog-storage.ts',
+      import.meta.url,
+    ).href,
+  );
+  const { stripTypeScriptTypes } = await import('node:module');
+  const { projectOfflineSale } = await import(
+    'data:text/javascript;base64,' +
+      Buffer.from(stripTypeScriptTypes(source)).toString('base64')
+  );
+  const workspace = {
+    leaseId: 'lease',
+    expiresAt: 1000,
+    paymentMethods: ['cash', 'card'],
+    options: {
+      latte: {
+        name: 'Latte',
+        priceMinor: 5000,
+        recipeVersion: 'v1',
+        requirements: { coffee: '18500000' },
+      },
+      espresso: {
+        name: 'Espresso',
+        priceMinor: 3000,
+        recipeVersion: 'v2',
+        requirements: { coffee: '18000000' },
+      },
+    },
+    remaining: { coffee: '100000000' },
+    cart: [
+      { optionId: 'latte', quantity: 2 },
+      { optionId: 'espresso', quantity: 1 },
+    ],
+    cartRevision: 'cart',
+  };
+  const request = {
+    leaseId: 'lease',
+    cartRevision: 'cart',
+    payment: { method: 'card', collected: true },
+  };
+  const result = projectOfflineSale(workspace, request, 999);
+  assert.equal(result.totalMinor, 13000);
+  assert.equal(result.remaining.coffee, '45000000');
+  assert.equal(workspace.remaining.coffee, '100000000');
+  assert.throws(
+    () => projectOfflineSale(workspace, request, 1000),
+    /LEASE_EXPIRED/,
+  );
+  assert.throws(
+    () =>
+      projectOfflineSale(
+        { ...workspace, remaining: { coffee: '54999999' } },
+        request,
+        999,
+      ),
+    /INSUFFICIENT_STOCK/,
+  );
+  assert.throws(
+    () => projectOfflineSale({ ...workspace, options: {} }, request, 999),
+    /RECIPE_MISSING/,
+  );
+  assert.throws(
+    () =>
+      projectOfflineSale(
+        workspace,
+        { ...request, payment: { method: 'card', collected: false } },
+        999,
+      ),
+    /PAYMENT_NOT_CONFIRMED/,
+  );
+});
+
+test('signed offline workspace refuses tampering, another device and expired authorization', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { stripTypeScriptTypes } = await import('node:module');
+  const source = await readFile(
+    new URL(
+      '../src/features/counter/offline/workspace-verification.ts',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const { verifyCounterWorkspace } = await import(
+    'data:text/javascript;base64,' +
+      Buffer.from(stripTypeScriptTypes(source)).toString('base64')
+  );
+  const algorithm = { name: 'ECDSA', namedCurve: 'P-256' };
+  const keys = await crypto.subtle.generateKey(algorithm, true, [
+    'sign',
+    'verify',
+  ]);
+  const key = await crypto.subtle.exportKey('jwk', keys.publicKey);
+  const scope = {
+    leaseId: 'lease',
+    organizationId: 'org',
+    branchId: 'branch',
+    employeeId: 'employee',
+    installationId: 'device',
+  };
+  const data = {
+    ...scope,
+    version: 1,
+    issuedAt: 100,
+    expiresAt: 200,
+    options: [],
+    remaining: {},
+  };
+  const payload = JSON.stringify(data);
+  const signature = Buffer.from(
+    await crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      keys.privateKey,
+      new TextEncoder().encode(payload),
+    ),
+  ).toString('base64');
+  const signed = { payload, signature };
+  assert.deepEqual(await verifyCounterWorkspace(signed, key, scope, 150), data);
+  await assert.rejects(
+    verifyCounterWorkspace(
+      { ...signed, payload: JSON.stringify({ ...data, expiresAt: 300 }) },
+      key,
+      scope,
+      150,
+    ),
+    /SIGNATURE_INVALID/,
+  );
+  await assert.rejects(
+    verifyCounterWorkspace(
+      signed,
+      key,
+      { ...scope, installationId: 'another' },
+      150,
+    ),
+    /SCOPE_MISMATCH/,
+  );
+  await assert.rejects(
+    verifyCounterWorkspace(signed, key, scope, 200),
+    /LEASE_EXPIRED/,
+  );
+});

@@ -170,17 +170,22 @@ export function useInventoryCommand(
       return r.data;
     },
   });
-  async function execute(action: string, payload: Record<string, unknown>) {
+  async function executeResult(
+    action: string,
+    payload: Record<string, unknown>,
+  ) {
     if (lock.current) return false;
     lock.current = true;
     try {
-      await mutation.mutateAsync({ action, payload });
-      return true;
+      return await mutation.mutateAsync({ action, payload });
     } finally {
       lock.current = false;
     }
   }
-  return { ...mutation, execute };
+  async function execute(action: string, payload: Record<string, unknown>) {
+    return (await executeResult(action, payload)) !== false;
+  }
+  return { ...mutation, execute, executeResult };
 }
 export function useDebouncedSearch(value: string) {
   const [search, setSearch] = useState(value);

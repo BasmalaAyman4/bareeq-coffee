@@ -25,6 +25,9 @@ const publicConfig = {
     process.env.PUBLIC_SUPABASE_KEY ||
     'sb_publishable_gclaFmqO5H4XwackSK6SNw_FgdUq-zK',
   vapid: process.env.PUBLIC_VAPID_KEY || '',
+  offlinePublicKey: process.env.BAREEQ_LOCAL_OFFLINE_PUBLIC_JWK || '',
+  offlineHostedOrigin: process.env.BAREEQ_OFFLINE_HOSTED_ORIGIN || '',
+  offlineHostedApiOrigin: process.env.BAREEQ_OFFLINE_HOSTED_API_ORIGIN || '',
 };
 globalThis.self = globalThis;
 await esbuild.initialize({
@@ -254,6 +257,13 @@ try {
     };
     walk(outputDirectory);
   }
+  const workerPath = outputPath('sw.js');
+  fs.writeFileSync(
+    workerPath,
+    fs
+      .readFileSync(workerPath, 'utf8')
+      .replace('__CASHIER_SHELL_VERSION__', assetVersion),
+  );
   await output.publish();
   console.log('Built ' + routes.length + ' prerendered pages.');
 } finally {

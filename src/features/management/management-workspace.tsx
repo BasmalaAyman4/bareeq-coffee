@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { isStaffAccessDenied } from '@/features/auth/hooks/staff-session-policy';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
@@ -64,6 +64,9 @@ type Count = {
   net_variance_minor?: string;
   missing_cost_count?: number;
   count_mode?: string;
+  can_approve?: boolean;
+  approved_at?: string | null;
+  approved_by_name?: string | null;
 };
 type CountLine = {
   item_id: string;
@@ -248,6 +251,19 @@ function ManagementPanel({
   const [modal, setModal] = useState(false);
   const [countCreate, setCountCreate] = useState(false);
   const [selectedCountId, setSelectedCountId] = useState<string | null>(null);
+  const countView = useRef<HTMLDivElement>(null);
+  const listScroll = useRef(0);
+  const openCount = (id: string) => {
+    listScroll.current = window.scrollY;
+    setSelectedCountId(id);
+    requestAnimationFrame(() =>
+      countView.current?.scrollIntoView({ block: 'start' }),
+    );
+  };
+  const closeCount = () => {
+    setSelectedCountId(null);
+    requestAnimationFrame(() => window.scrollTo({ top: listScroll.current }));
+  };
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(
     null,
@@ -340,6 +356,30 @@ function ManagementPanel({
 
   const meta = headerMeta[module];
 
+  if (module === 'counts' && selectedCountId) {
+    return (
+      <div ref={countView} className="grid gap-4">
+        <PageHeader
+          icon="counts"
+          title={'SC-' + selectedCountId.slice(0, 6).toUpperCase()}
+          subtitle={branchName}
+          actions={
+            <UIButton size="sm" tone="secondary" onClick={closeCount}>
+              {label('العودة إلى الجرد', 'Back to Stock Counts')}
+            </UIButton>
+          }
+        />
+        <CountDetailsSection
+          key={selectedCountId}
+          scope={scope}
+          id={selectedCountId}
+          onClose={closeCount}
+          dedicated
+        />
+      </div>
+    );
+  }
+
   return (
     <section className="grid gap-5">
       <PageHeader
@@ -361,7 +401,7 @@ function ManagementPanel({
                 loading={command.isPending}
                 onClick={createCount}
               >
-                {label('بدء جرد يدوي', 'Start Manual Count')}
+                {label('بدء جرد جديد', 'Start Stock Count')}
               </UIButton>
             )}
             {module === 'expenses' && (
@@ -395,9 +435,10 @@ function ManagementPanel({
         {countCreate && (
           <CountCreateForm
             scope={scope}
-            done={() => {
+            branchName={branchName}
+            done={(id) => {
               setCountCreate(false);
-              changeCountFilter('all');
+              openCount(id);
             }}
           />
         )}
@@ -512,10 +553,6 @@ function ManagementPanel({
               <DataTable<Count>
                 title={label('جلسات الجرد', 'Stock Count Sessions')}
                 count={q.data?.total}
-                selectedRowKey={selectedCountId}
-                onRowClick={(r) =>
-                  setSelectedCountId((cur) => (cur === r.id ? null : r.id))
-                }
                 rows={(q.data?.rows as Count[]) ?? []}
                 empty={label(
                   'لا توجد جلسات جرد بعد.',
@@ -552,9 +589,9 @@ function ManagementPanel({
                       size="xs"
                       tone="secondary"
                       leadingIcon="eye"
-                      onClick={() => setSelectedCountId(r.id)}
+                      onClick={() => openCount(r.id)}
                     >
-                      {label('عرض التفاصيل', 'View Details')}
+                      {countAction(r, label)}
                     </UIButton>
                   </div>
                 )}
@@ -595,7 +632,13 @@ function ManagementPanel({
                     key: 'items',
                     header: label('الأصناف', 'Items'),
                     align: 'center',
-                    cell: (r) => <strong>{r.item_count}</strong>,
+                    cell: (r) => (
+                      <strong>
+                        {r.counted_count == null
+                          ? r.item_count
+                          : r.counted_count + ' / ' + r.item_count}
+                      </strong>
+                    ),
                   },
                   {
                     key: 'status',
@@ -617,23 +660,15 @@ function ManagementPanel({
                         leadingIcon="eye"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setSelectedCountId(r.id);
+                          openCount(r.id);
                         }}
                       >
-                        {label('عرض', 'View')}
+                        {countAction(r, label)}
                       </UIButton>
                     ),
                   },
                 ]}
               />
-
-              {selectedCountId && (
-                <CountDetailsSection
-                  scope={scope}
-                  id={selectedCountId}
-                  onClose={() => setSelectedCountId(null)}
-                />
-              )}
             </div>
           )}
 
@@ -1088,7 +1123,7 @@ function EmployeeProvisionForm({
           )}
         </>
       )}
-      <Field label={label('كلمة مرور مؤقتة', 'Temporary password')} required>
+      <Field label={label('كلمة المرور', 'Password')} required>
         <TextInput
           name="password"
           type="password"
@@ -1108,12 +1143,6 @@ function EmployeeProvisionForm({
           required
         />
       </Field>
-      <NoticeBanner tone="info" icon="info">
-        {label(
-          'يجب على الموظف تغيير كلمة المرور عند تسجيل الدخول.',
-          'The employee must change this temporary password at sign-in.',
-        )}
-      </NoticeBanner>
       <InventoryError error={error} />
       <UIButton
         type="submit"
@@ -1285,6 +1314,13 @@ function EmployeeAccessEditor({
       </UIButton>
     </form>
   );
+}
+
+function countAction(row: Count, label: (ar: string, en: string) => string) {
+  if (row.status === 'draft' || row.status === 'in_progress')
+    return label('متابعة الجرد', 'Continue Count');
+  if (row.status === 'pending') return label('مراجعة الجرد', 'Review Count');
+  return label('عرض التفاصيل', 'View Details');
 }
 
 function CountsSummary({
@@ -1634,11 +1670,14 @@ function VoidExpense({
 function CountCreateForm({
   scope,
   done,
+  branchName,
 }: {
   scope: InventoryScope;
-  done: () => void;
+  done: (id: string) => void;
+  branchName: string;
 }) {
   const { label, language } = useInventoryLabels();
+  const [notes, setNotes] = useState('');
   const [mode, setMode] = useState('full');
   const [selected, setSelected] = useState<string[]>([]);
   const [search, setSearch] = useState('');
@@ -1650,20 +1689,28 @@ function CountCreateForm({
       onSubmit={async (e) => {
         e.preventDefault();
         try {
-          if (
-            await command.execute('count.create', {
-              branch_id: scope.branchId,
-              notes: '',
-              mode,
-              ...(mode === 'partial' ? { item_ids: selected } : {}),
-            })
-          )
-            done();
+          const result = (await command.executeResult('count.create', {
+            branch_id: scope.branchId,
+            notes: notes.trim(),
+            mode,
+            ...(mode === 'partial' ? { item_ids: selected } : {}),
+          })) as { id: string } | false;
+          if (result) done(result.id);
         } catch {
           /* command error shown below */
         }
       }}
     >
+      <p className="text-sm">
+        {label('الفرع', 'Branch')}: {branchName}
+      </p>
+      <Field label={label('ملاحظات (اختياري)', 'Notes (optional)')}>
+        <TextInput
+          value={notes}
+          maxLength={500}
+          onChange={(e) => setNotes(e.target.value)}
+        />
+      </Field>
       <Select
         aria-label={label('نوع الجرد', 'Count type')}
         value={mode}
@@ -1738,12 +1785,20 @@ function CountMeasurement({
   onDirty: (dirty: boolean) => void;
 }) {
   const { label, language } = useInventoryLabels();
-  const [unit, setUnit] = useState(line.base_unit);
-  const [quantity, setQuantity] = useState(line.actual ?? '');
+  const [unit, setUnit] = useState(
+    compatibleCountUnits(line.base_unit).find(
+      (value) => value !== line.base_unit,
+    ) ?? line.base_unit,
+  );
+  const [quantity, setQuantity] = useState(() =>
+    line.actual == null
+      ? ''
+      : shiftDecimal(line.actual, unit === line.base_unit ? 0 : -3),
+  );
   const [error, setError] = useState<unknown>(null);
   return (
     <form
-      className="inline-flex flex-wrap items-center gap-2"
+      className="inline-flex max-w-full flex-wrap items-center gap-2"
       onSubmit={async (e) => {
         e.preventDefault();
         setError(null);
@@ -1768,9 +1823,12 @@ function CountMeasurement({
           onDirty(true);
         }}
         required
-        className="!h-9 !w-28"
+        aria-label={label('الكمية الفعلية', 'Actual counted quantity')}
+        className="!h-9 !w-20"
       />
       <Select
+        wrapperClassName="!w-24"
+        className="!h-9"
         value={unit}
         aria-label={label('الوحدة', 'Unit')}
         onChange={(e) => {
@@ -1806,15 +1864,19 @@ export function CountDetailsSection({
   scope,
   id,
   onClose,
+  dedicated = false,
 }: {
   scope: InventoryScope;
   id: string;
   onClose: () => void;
+  dedicated?: boolean;
 }) {
   const { label, language } = useInventoryLabels();
   const [page, setPage] = useState(1);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<unknown>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const [confirmApproval, setConfirmApproval] = useState(false);
   const [dirty, setDirty] = useState<string[]>([]);
   const q = useRead<Page<CountLine> & { summary: Count }>(
     scope,
@@ -1826,7 +1888,7 @@ export function CountDetailsSection({
   const command = useInventoryCommand(scope, 'management_command');
   const act = async (action: string) => {
     try {
-      await command.execute(action, { id });
+      if (await command.execute(action, { id })) setConfirmApproval(false);
     } catch {
       /* Shown via command.error */
     }
@@ -1838,6 +1900,11 @@ export function CountDetailsSection({
   const summary = q.data!.summary;
   const rows = q.data?.rows ?? [];
   const editable = ['draft', 'in_progress'].includes(summary.status || '');
+  const showResults = !dedicated || reviewing || !editable;
+  const allSaved =
+    !!summary.item_count &&
+    summary.counted_count === summary.item_count &&
+    dirty.length === 0;
   const exportCount = async () => {
     if (exporting || summary.status !== 'approved') return;
     setExporting(true);
@@ -1895,46 +1962,97 @@ export function CountDetailsSection({
 
   return (
     <SectionCard
-      title={`${label('تفاصيل الأصناف المجردة — الجلسة', 'Counted Items Details — Session')} #SC-${id.slice(0, 6).toUpperCase()}`}
+      title={
+        dedicated
+          ? summary.status === 'approved' || summary.status === 'cancelled'
+            ? label('نتائج الجرد', 'Stock Count Results')
+            : showResults
+              ? label('مراجعة الجرد', 'Review Stock Count')
+              : label('تسجيل الكميات', 'Enter Counted Quantities')
+          : 'SC-' + id.slice(0, 6).toUpperCase()
+      }
       icon="counts"
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge tone={statusBadgeTone(summary.status)} dot>
             {countStatus(summary.status, label)}
           </StatusBadge>
-          <UIButton
-            size="xs"
-            tone="secondary"
-            leadingIcon="download"
-            disabled={summary.status !== 'approved'}
-            loading={exporting}
-            onClick={exportCount}
-          >
-            {label('تصدير CSV', 'Export CSV')}
-          </UIButton>
-          <UIButton
-            size="icon"
-            tone="quiet"
-            leadingIcon="x"
-            onClick={onClose}
-            aria-label={label('إغلاق', 'Close')}
-          />
+          {summary.status === 'approved' && (
+            <UIButton
+              size="xs"
+              tone="secondary"
+              leadingIcon="download"
+              loading={exporting}
+              onClick={exportCount}
+            >
+              {label('تصدير CSV', 'Export CSV')}
+            </UIButton>
+          )}
+          {!dedicated && (
+            <UIButton
+              size="icon"
+              tone="quiet"
+              leadingIcon="x"
+              onClick={onClose}
+              aria-label={label('إغلاق', 'Close')}
+            />
+          )}
         </div>
       }
       bodyClassName="grid gap-4"
     >
       <InventoryError error={exportError} />
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+        <span>
+          {summary.count_mode === 'partial'
+            ? label('جرد جزئي', 'Partial Stock Count')
+            : label('جرد كامل', 'Full Stock Count')}
+        </span>
+        <time dateTime={summary.created_at}>
+          {new Intl.DateTimeFormat(language, {
+            numberingSystem: 'latn',
+            dateStyle: 'medium',
+            timeStyle: 'short',
+            timeZone: scope.organization.timezone,
+          }).format(new Date(summary.created_at))}
+        </time>
+        {summary.notes && <span>{summary.notes}</span>}
+        {summary.approved_at && (
+          <span>
+            {label('تاريخ الاعتماد', 'Approved')}:{' '}
+            <time dateTime={summary.approved_at}>
+              {new Intl.DateTimeFormat(language, {
+                numberingSystem: 'latn',
+                dateStyle: 'medium',
+                timeStyle: 'short',
+                timeZone: scope.organization.timezone,
+              }).format(new Date(summary.approved_at))}
+            </time>
+            {summary.approved_by_name ? ' · ' + summary.approved_by_name : ''}
+          </span>
+        )}
+      </div>
       <div className="grid gap-2">
         <strong>
           {summary.counted_count ?? 0} {label('من', 'of')} {summary.item_count}{' '}
           {label('أصناف محفوظة', 'items counted and saved')}
         </strong>
+        {editable && (
+          <small>
+            {Math.max(0, summary.item_count - (summary.counted_count ?? 0))}{' '}
+            {label('صنف متبقٍ', 'remaining')}
+          </small>
+        )}
         <progress
-          className="w-full"
+          aria-label={label('تقدّم الجرد', 'Counting progress')}
+          className="h-2 w-full appearance-none overflow-hidden rounded-full bg-[#EFE8E1] [&::-moz-progress-bar]:bg-[#741F28] [&::-webkit-progress-bar]:bg-[#EFE8E1] [&::-webkit-progress-value]:bg-[#741F28]"
           value={summary.counted_count ?? 0}
           max={summary.item_count || 1}
         />
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div
+          hidden={!showResults}
+          className={showResults ? 'grid grid-cols-1 gap-2 sm:grid-cols-3' : ''}
+        >
           {[
             [label('قيمة العجز', 'Shortage'), summary.shortage_minor],
             [label('قيمة الزيادة', 'Surplus'), summary.surplus_minor],
@@ -1959,7 +2077,7 @@ export function CountDetailsSection({
           </NoticeBanner>
         )}
       </div>
-      {summary.status !== 'approved' && (
+      {editable && !reviewing && (
         <NoticeBanner tone="info" icon="info">
           {label(
             'قيسي كل صنف ثم احفظي قياسه فورًا. أي حركة بعد الحفظ تظل محفوظة عند اعتماد فرق الجرد.',
@@ -1980,119 +2098,129 @@ export function CountDetailsSection({
             }}
           />
         }
-        columns={[
-          {
-            key: 'idx',
-            header: '#',
-            cell: (_, idx) => (page - 1) * 20 + idx + 1,
-          },
-          {
-            key: 'item',
-            header: label('الصنف', 'Item'),
-            cell: (r) => (
-              <strong>
-                {language === 'ar' && r.name_ar ? r.name_ar : r.name}
-              </strong>
-            ),
-          },
-          {
-            key: 'unit',
-            header: label('الوحدة', 'Unit'),
-            cell: (r) => unitLabel(r.base_unit, language === 'ar'),
-          },
-          {
-            key: 'expected',
-            header: label('الكمية المتوقعة', 'Expected'),
-            cell: (r) => formatQuantity(r.expected, language),
-          },
-          {
-            key: 'actual',
-            header: label('الكمية الفعلية', 'Actual Qty'),
-            cell: (r) =>
-              editable ? (
-                <CountMeasurement
-                  key={r.item_id + String(r.measured_at)}
-                  line={r}
-                  busy={command.isPending}
-                  onSave={(quantity) =>
-                    command.execute('count.measure', {
-                      id,
-                      item_id: r.item_id,
-                      quantity,
-                    })
-                  }
-                  onDirty={(value) =>
-                    setDirty((old) =>
-                      value
-                        ? [...new Set([...old, r.item_id])]
-                        : old.filter((x) => x !== r.item_id),
-                    )
-                  }
-                />
-              ) : (
-                <strong>{formatQuantity(r.actual, language)}</strong>
-              ),
-          },
-          {
-            key: 'saved',
-            header: label('حالة الحفظ', 'Saved status'),
-            cell: (r) =>
-              r.measured_at ? (
-                <span>
-                  {label('تم الحفظ', 'Saved')}
-                  <br />
-                  <small>
-                    {new Intl.DateTimeFormat(language, {
-                      numberingSystem: 'latn',
-                      timeZone: scope.organization.timezone,
-                      dateStyle: 'short',
-                      timeStyle: 'short',
-                    }).format(new Date(r.measured_at))}
-                  </small>
-                </span>
-              ) : (
-                label('غير محفوظ', 'Not saved')
-              ),
-          },
-          {
-            key: 'variance',
-            header: label('الفرق', 'Variance'),
-            cell: (r) => {
-              const v = Number(r.variance);
-              if (r.variance === null || r.variance === undefined) return '—';
-              return (
-                <strong
-                  className={
-                    v > 0
-                      ? 'text-[#1B6E3E]'
-                      : v < 0
-                        ? 'text-[#B42318]'
-                        : 'text-[#6D5F59]'
-                  }
-                >
-                  <bdi>
-                    {v > 0
-                      ? `+${formatQuantity(r.variance, language)}`
-                      : formatQuantity(r.variance, language)}
-                  </bdi>
-                </strong>
-              );
+        columns={(
+          [
+            {
+              key: 'idx',
+              header: '#',
+              cell: (_, idx) => (page - 1) * 20 + idx + 1,
             },
-          },
-          {
-            key: 'variance_val',
-            header: label('قيمة الفرق', 'Variance Value'),
-            align: 'end',
-            cell: (r) =>
-              r.variance_minor !== null && r.variance_minor !== undefined
-                ? displayMoney(
-                    r.variance_minor,
-                    scope.organization.currency,
-                    language,
-                  )
-                : '—',
-          },
-        ]}
+            {
+              key: 'item',
+              header: label('الصنف', 'Item'),
+              cell: (r) => (
+                <strong>
+                  {language === 'ar' && r.name_ar ? r.name_ar : r.name}
+                </strong>
+              ),
+            },
+            {
+              key: 'unit',
+              header: label('الوحدة', 'Unit'),
+              cell: (r) => unitLabel(r.base_unit, language === 'ar'),
+            },
+            {
+              key: 'expected',
+              header: label('الكمية المتوقعة', 'Expected'),
+              cell: (r) => formatQuantity(r.expected, language),
+            },
+            {
+              key: 'actual',
+              header: label('الكمية الفعلية', 'Actual Qty'),
+              cell: (r) =>
+                editable && !reviewing ? (
+                  <CountMeasurement
+                    key={r.item_id + String(r.measured_at)}
+                    line={r}
+                    busy={command.isPending}
+                    onSave={(quantity) =>
+                      command.execute('count.measure', {
+                        id,
+                        item_id: r.item_id,
+                        quantity,
+                      })
+                    }
+                    onDirty={(value) =>
+                      setDirty((old) =>
+                        value
+                          ? [...new Set([...old, r.item_id])]
+                          : old.filter((x) => x !== r.item_id),
+                      )
+                    }
+                  />
+                ) : (
+                  <strong>{formatQuantity(r.actual, language)}</strong>
+                ),
+            },
+            {
+              key: 'saved',
+              header: label('حالة الحفظ', 'Saved status'),
+              cell: (r) =>
+                dirty.includes(r.item_id) ? (
+                  label('تغييرات غير محفوظة', 'Unsaved changes')
+                ) : r.measured_at ? (
+                  <span>
+                    {label('تم الحفظ', 'Saved')}
+                    <br />
+                    <small>
+                      {new Intl.DateTimeFormat(language, {
+                        numberingSystem: 'latn',
+                        timeZone: scope.organization.timezone,
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      }).format(new Date(r.measured_at))}
+                    </small>
+                  </span>
+                ) : (
+                  label('غير محفوظ', 'Not saved')
+                ),
+            },
+            {
+              key: 'variance',
+              header: label('الفرق', 'Variance'),
+              cell: (r) => {
+                const v = Number(r.variance);
+                if (r.variance === null || r.variance === undefined) return '—';
+                return (
+                  <strong
+                    className={
+                      v > 0
+                        ? 'text-[#1B6E3E]'
+                        : v < 0
+                          ? 'text-[#B42318]'
+                          : 'text-[#6D5F59]'
+                    }
+                  >
+                    <bdi>
+                      {v > 0
+                        ? `+${formatQuantity(r.variance, language)}`
+                        : formatQuantity(r.variance, language)}
+                    </bdi>
+                  </strong>
+                );
+              },
+            },
+            {
+              key: 'variance_val',
+              header: label('قيمة الفرق', 'Variance Value'),
+              align: 'end',
+              cell: (r) =>
+                r.variance_minor !== null && r.variance_minor !== undefined
+                  ? displayMoney(
+                      r.variance_minor,
+                      scope.organization.currency,
+                      language,
+                    )
+                  : '—',
+            },
+          ] satisfies import('@/components/ui/table').DataColumn<CountLine>[]
+        ).filter(
+          (column) =>
+            showResults ||
+            !['expected', 'variance', 'variance_val', 'unit'].includes(
+              column.key,
+            ),
+        )}
       />
 
       <InventoryError error={command.error} />
@@ -2107,32 +2235,72 @@ export function CountDetailsSection({
             {label('إلغاء الجرد', 'Cancel Count')}
           </UIButton>
         )}
-        {editable && (
+        {editable && !reviewing && dedicated && (
+          <UIButton disabled={!allSaved} onClick={() => setReviewing(true)}>
+            {label('مراجعة الجرد', 'Review Stock Count')}
+          </UIButton>
+        )}
+        {editable && reviewing && dedicated && (
+          <UIButton tone="secondary" onClick={() => setReviewing(false)}>
+            {label('تصحيح القياسات', 'Correct Measurements')}
+          </UIButton>
+        )}
+        {editable && showResults && !summary.can_approve && (
           <UIButton
-            tone="primary"
-            leadingIcon="check"
             loading={command.isPending}
+            disabled={!allSaved}
             onClick={() => act('count.submit')}
-            disabled={
-              summary.counted_count !== summary.item_count ||
-              !summary.item_count ||
-              dirty.length > 0
-            }
           >
             {label('إرسال للاعتماد', 'Submit for Approval')}
           </UIButton>
         )}
-        {summary.status === 'pending' && (
+        {((summary.status === 'pending' && summary.can_approve) ||
+          (editable && showResults && summary.can_approve)) && (
           <UIButton
-            tone="primary"
-            leadingIcon="checkCircle"
+            disabled={!allSaved}
             loading={command.isPending}
-            onClick={() => act('count.approve')}
+            onClick={() => setConfirmApproval(true)}
           >
-            {label('اعتماد فروق الجرد', 'Approve Variances')}
+            {label('حفظ واعتماد الجرد', 'Save and Approve Count')}
           </UIButton>
         )}
       </div>
+      <Dialog
+        open={confirmApproval}
+        title={label('اعتماد الجرد', 'Approve Stock Count')}
+        onClose={() => {
+          if (!command.isPending) setConfirmApproval(false);
+        }}
+      >
+        <p>
+          {label(
+            'سيتم تطبيق فروق الجرد على المخزون الحالي.',
+            'Approval applies the counted differences to the current inventory.',
+          )}
+        </p>
+        <InventoryError error={command.error} />
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <UIButton
+            tone="secondary"
+            disabled={command.isPending}
+            onClick={() => setConfirmApproval(false)}
+          >
+            {label('إلغاء', 'Cancel')}
+          </UIButton>
+          <UIButton
+            loading={command.isPending}
+            onClick={() =>
+              act(
+                summary.status === 'pending'
+                  ? 'count.approve'
+                  : 'count.finalize',
+              )
+            }
+          >
+            {label('حفظ واعتماد الجرد', 'Save and Approve Count')}
+          </UIButton>
+        </div>
+      </Dialog>
     </SectionCard>
   );
 }

@@ -1,3 +1,5 @@
+import { isStaffAccessDenied } from '@/features/auth/hooks/staff-session-policy';
+import { useOfflineRegister } from '@/features/counter/offline/use-offline-register';
 import { useCopy } from '@/i18n/i18n-provider';
 import { UIButton } from '@/components/ui/button';
 import { ErrorBanner, NoticeBanner } from '@/components/ui/feedback';
@@ -15,6 +17,9 @@ export function Dashboard({ roleHint = null }: { roleHint?: boolean | null }) {
   const tr = useCopy();
 
   const controller = useDashboard(roleHint);
+  const offline = useOfflineRegister(
+    roleHint === false ? (controller.userId ?? undefined) : undefined,
+  );
   const {
     founder,
     session,
@@ -27,7 +32,14 @@ export function Dashboard({ roleHint = null }: { roleHint?: boolean | null }) {
     view,
     setView,
   } = controller;
-  if (loading) return <StaffLoading founder={founder} />;
+  const offlineAccess =
+    roleHint === false &&
+    session &&
+    offline.disconnected &&
+    !!offline.register &&
+    !identity.data?.changeRequired &&
+    !isStaffAccessDenied(identity.error);
+  if (loading && !offlineAccess) return <StaffLoading founder={founder} />;
   if (session && identity.data?.changeRequired)
     return (
       <main className="staff-login">
@@ -38,7 +50,8 @@ export function Dashboard({ roleHint = null }: { roleHint?: boolean | null }) {
         <PasswordForm forced />
       </main>
     );
-  if (!session || !allowed) return <StaffLogin {...controller} />;
+  if (!session || (!allowed && !offlineAccess))
+    return <StaffLogin {...controller} />;
   return (
     <DashboardLayout
       founder={founder}
@@ -75,7 +88,7 @@ export function Dashboard({ roleHint = null }: { roleHint?: boolean | null }) {
           {alert}
         </NoticeBanner>
       )}
-      <DashboardContent controller={controller} />
+      <DashboardContent controller={controller} offline={offline} />
     </DashboardLayout>
   );
 }

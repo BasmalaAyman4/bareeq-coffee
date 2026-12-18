@@ -14,6 +14,7 @@ export function CounterCart({
   lines,
   payment,
   setPayment,
+  offlineMode,
   busy,
   message,
   branchId,
@@ -30,6 +31,7 @@ export function CounterCart({
   Controller,
   | 'lines'
   | 'payment'
+  | 'offlineMode'
   | 'setPayment'
   | 'busy'
   | 'message'
@@ -139,7 +141,7 @@ export function CounterCart({
             tone={payment === 'card' ? 'primary' : 'secondary'}
             className="!rounded-xl"
             onClick={() => setPayment('card')}
-            disabled={locked}
+            disabled={locked || offlineMode}
           >
             {t('visa')}
           </UIButton>

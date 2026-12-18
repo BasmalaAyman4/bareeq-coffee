@@ -339,6 +339,119 @@ Deno.serve(async (req) => {
         result = { publicKey: runtime.vapid_public ?? '' };
         break;
       }
+      case 'offline_bind':
+      case 'offline_workspace':
+      case 'offline_sync': {
+        if (Deno.env.get('BAREEQ_OFFLINE_TEST_GATEWAY') !== 'enabled')
+          throw new Error('FORBIDDEN');
+        const binding = body.action === 'offline_bind';
+        const synchronizing = body.action === 'offline_sync';
+        const fields = ['lease_id', 'installation_id', 'device_secret'];
+        if (synchronizing)
+          fields.push(
+            'transaction_id',
+            'selections',
+            'collected_minor',
+            'occurred_at',
+          );
+        object(body, ['action', ...fields], fields);
+        const actor = await staff(req, binding);
+        if (!binding && actor.role !== 'cashier') throw new Error('FORBIDDEN');
+        const secret = text(body.device_secret, 64, 64);
+        if (!/^[0-9a-f]{64}$/.test(secret))
+          throw new Error('INVALID_DEVICE_CREDENTIAL');
+        const restrictedLease = Deno.env.get('BAREEQ_OFFLINE_TEST_LEASE_ID');
+        const restrictedInstallation = Deno.env.get(
+          'BAREEQ_OFFLINE_TEST_INSTALLATION_ID',
+        );
+        const restrictedCashier = Deno.env.get(
+          'BAREEQ_OFFLINE_TEST_CASHIER_ID',
+        );
+        if (
+          !restrictedLease ||
+          !restrictedInstallation ||
+          !restrictedCashier ||
+          body.lease_id !== restrictedLease ||
+          body.installation_id !== restrictedInstallation ||
+          (!binding && actor.user !== restrictedCashier)
+        )
+          throw new Error('FORBIDDEN');
+        const args = {
+          p_lease: uuid(body.lease_id),
+          p_installation: uuid(body.installation_id),
+          p_hash: await hash(secret),
+          p_user: actor.user,
+          p_session: actor.session,
+        };
+        if (binding) {
+          await rpc('bareeq_offline_bind', args);
+          result = { bound: true };
+        } else if (!synchronizing) {
+          const signingKey = Deno.env.get('BAREEQ_OFFLINE_SIGNING_JWK');
+          if (!signingKey) throw new Error('OFFLINE_SIGNING_UNAVAILABLE');
+          const workspace = await rpc('bareeq_offline_workspace', args);
+          const payload = JSON.stringify(workspace);
+          const key = await crypto.subtle.importKey(
+            'jwk',
+            JSON.parse(signingKey),
+            { name: 'ECDSA', namedCurve: 'P-256' },
+            false,
+            ['sign'],
+          );
+          const signature = new Uint8Array(
+            await crypto.subtle.sign(
+              { name: 'ECDSA', hash: 'SHA-256' },
+              key,
+              new TextEncoder().encode(payload),
+            ),
+          );
+          result = {
+            payload,
+            signature: btoa(String.fromCharCode(...signature)),
+          };
+        } else {
+          if (
+            !Array.isArray(body.selections) ||
+            body.selections.length < 1 ||
+            body.selections.length > 50 ||
+            typeof body.collected_minor !== 'number' ||
+            !Number.isSafeInteger(body.collected_minor) ||
+            body.collected_minor < 0
+          )
+            throw new Error('INVALID_OFFLINE_CART');
+          const selections = body.selections.map((option: any) => {
+            object(
+              option,
+              ['option_id', 'quantity'],
+              ['option_id', 'quantity'],
+            );
+            if (
+              !Number.isInteger(option.quantity) ||
+              option.quantity < 1 ||
+              option.quantity > 99
+            )
+              throw new Error('INVALID_OFFLINE_CART');
+            return {
+              option_id: uuid(option.option_id),
+              quantity: option.quantity,
+            };
+          });
+          const occurred = text(body.occurred_at, 24, 24);
+          if (
+            !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(occurred) ||
+            !Number.isFinite(Date.parse(occurred))
+          )
+            throw new Error('INVALID_OFFLINE_TIMESTAMP');
+          result = await rpc('bareeq_offline_sync', {
+            ...args,
+            p_transaction: uuid(body.transaction_id),
+            p_selections: selections,
+            p_collected: body.collected_minor,
+            p_occurred: occurred,
+          });
+        }
+        break;
+      }
       case 'checkout_methods': {
         object(
           body,
@@ -432,6 +545,7 @@ Deno.serve(async (req) => {
       case 'password': {
         object(body, ['action', 'password', 'target'], ['password']);
         const a = await staff(req, false, true);
+        if (a.role === 'cashier') throw new Error('FORBIDDEN');
         const password = text(body.password, 128, 8);
         if (password === '12345678')
           throw new Error('CHOOSE_STRONGER_PASSWORD');
@@ -448,12 +562,9 @@ Deno.serve(async (req) => {
           user = found.data.user_id;
         } else if (body.target && body.target !== 'self')
           throw new Error('INVALID_TARGET');
-        if (user !== a.user)
-          await rpc('bareeq_password_done', { p_user: user, p_reset: true });
         const updated = await db.auth.admin.updateUserById(user, { password });
         if (updated.error) throw updated.error;
-        if (user === a.user)
-          await rpc('bareeq_password_done', { p_user: user, p_reset: false });
+        await rpc('bareeq_password_done', { p_user: user, p_reset: false });
         result = { ok: true };
         break;
       }
@@ -541,9 +652,9 @@ Deno.serve(async (req) => {
           p_session: a.session,
           p_user: user,
         });
-        await rpc('bareeq_password_done', { p_user: user, p_reset: true });
         const updated = await db.auth.admin.updateUserById(user, { password });
         if (updated.error) throw new Error('EMPLOYEE_RESET_FAILED');
+        await rpc('bareeq_password_done', { p_user: user, p_reset: false });
         result = { ok: true };
         break;
       }

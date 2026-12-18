@@ -3,21 +3,29 @@ import { Dialog } from '@/components/ui/modal';
 import { supabase } from '@/lib/supabase';
 import { useI18n } from '@/i18n/i18n-provider';
 import {
+  receiptHtml,
   renderCounterReceipt,
   type ReceiptOrder,
   type ReceiptTracking,
 } from '../receipt';
 import { api } from '@/services/api';
 
+import {
+  offlineReceiptOrder,
+  type OfflineReceiptSnapshot,
+} from '../offline/offline-receipt';
+
 const RECEIPT_WIDTH_MM = 80;
 
 export function CounterReceipt({
   orderId,
   checkoutTracking,
+  offlineSnapshot,
   onClose,
 }: {
   orderId: string | null;
   checkoutTracking?: ReceiptTracking;
+  offlineSnapshot?: OfflineReceiptSnapshot;
   onClose: () => void;
 }) {
   const { isArabic } = useI18n();
@@ -28,12 +36,31 @@ export function CounterReceipt({
   const [ready, setReady] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
-    if (!orderId) return;
+    if (!orderId && !offlineSnapshot) return;
     let cancelled = false;
     setHtml('');
     setError('');
     setTrackingUnavailable(false);
     setReady(false);
+    if (offlineSnapshot) {
+      const logo = new URL(
+        (location.pathname.startsWith('/bareeq-coffee')
+          ? '/bareeq-coffee'
+          : '') + '/assets/bareeq-logo.png',
+        location.origin,
+      ).href;
+      setHtml(
+        receiptHtml(
+          offlineReceiptOrder(offlineSnapshot),
+          RECEIPT_WIDTH_MM,
+          logo,
+          '',
+          offlineSnapshot.employeeName,
+        ),
+      );
+      return;
+    }
+    if (!orderId) return;
     void (async () => {
       try {
         const [result, tracking] = await Promise.all([
@@ -88,14 +115,14 @@ export function CounterReceipt({
     return () => {
       cancelled = true;
     };
-  }, [orderId, retry, isArabic, checkoutTracking]);
+  }, [orderId, retry, isArabic, checkoutTracking, offlineSnapshot]);
   const print = () => {
     frame.current?.contentWindow?.focus();
     frame.current?.contentWindow?.print();
   };
   return (
     <Dialog
-      open={!!orderId}
+      open={!!orderId || !!offlineSnapshot}
       title={isArabic ? 'ريسيت الطلب' : 'Order receipt'}
       onClose={onClose}
     >

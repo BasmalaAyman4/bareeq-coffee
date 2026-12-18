@@ -3,7 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import { useI18n } from '@/i18n/i18n-provider';
 import { PageHeader } from '@/components/ui/page-header';
-import { SectionCard } from '@/components/ui/section-card';
+import { DataTable } from '@/components/ui/table';
+import { FilterBar } from '@/components/ui/filter-bar';
+import { SearchInput } from '@/components/ui/search-input';
+import { InventoryPager } from '@/features/inventory/ui';
 import { Field } from '@/components/ui/field';
 import { TextInput } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -12,6 +15,9 @@ import { Dialog } from '@/components/ui/modal';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ErrorBanner, LoadingState } from '@/components/ui/feedback';
 import { formatCurrency, currencyDigits } from '@/lib/number-format';
+
+import { MultiSelectCheckbox } from '@/components/ui/multi-select-checkbox';
+import { Switch } from '@/components/ui/switch';
 
 type Kind = 'branch' | 'governorate' | 'zone';
 type Row = {
@@ -33,8 +39,6 @@ type Row = {
   dine_in_enabled?: boolean;
   governorate_id?: string;
   fee_minor?: number;
-  minimum_minor?: number;
-  estimated_minutes?: number;
   notes?: string;
   branch_ids?: string[];
 };
@@ -107,13 +111,44 @@ export function OperationsConfig({
   async function save(e: FormEvent) {
     e.preventDefault();
     if (!draft || busy) return;
+    if (
+      draft.kind === 'zone' &&
+      draft.row.active &&
+      !config.data?.branches.some(
+        (branch) =>
+          branch.active &&
+          branch.branch_id &&
+          draft.row.branch_ids?.includes(branch.branch_id),
+      )
+    ) {
+      setError(
+        label(
+          'اختر فرعًا نشطًا واحدًا على الأقل.',
+          'Select at least one active branch.',
+        ),
+      );
+      return;
+    }
     setBusy(true);
     setError('');
     try {
       const r = await supabase.rpc('operations_save', {
         p_org: organization,
         p_kind: draft.kind,
-        p: { ...draft.row, id: draft.row.id ?? draft.row.branch_id },
+        p:
+          draft.kind === 'zone'
+            ? {
+                id: draft.row.id,
+                version: draft.row.version,
+                name_en: draft.row.name_en,
+                name_ar: draft.row.name_ar,
+                governorate_id: draft.row.governorate_id,
+                fee_minor: draft.row.fee_minor,
+                branch_ids: draft.row.branch_ids ?? [],
+                notes: draft.row.notes,
+                active: draft.row.active,
+              }
+            : { ...draft.row, id: draft.row.id ?? draft.row.branch_id },
       });
       if (r.error) throw r.error;
       await Promise.all([
@@ -132,13 +167,17 @@ export function OperationsConfig({
       setBusy(false);
     }
   }
+  const [governorate, setGovernorate] = useState('');
+  const [branch, setBranch] = useState('');
+  const [pages, setPages] = useState<Partial<Record<Kind, number>>>({});
   const matches = (r: Row) =>
     (activeFilter === 'all' || r.active === (activeFilter === 'active')) &&
-    [r.name_en, r.name_ar, r.code, r.area, r.governorate]
+    [r.name_en, r.name_ar, r.code, r.area, r.governorate, r.address, r.phone]
       .join(' ')
       .toLowerCase()
       .includes(search.trim().toLowerCase());
-  const name = (r: Row) => (isArabic ? r.name_ar : r.name_en);
+  const name = (r: Row) =>
+    isArabic ? r.name_ar || r.name_en : r.name_en || r.name_ar;
   const currency = config.data?.currency ?? 'EGP';
   const divisor = 10 ** currencyDigits(currency);
   const field = (key: keyof Row, ar: string, en: string, required = false) => (
@@ -180,10 +219,88 @@ export function OperationsConfig({
         }
       />
     );
+  const branches = config.data?.branches ?? [];
+  const governorates = config.data?.governorates ?? [];
+  const zones = config.data?.zones ?? [];
+  const editColumn = (kind: Kind) => ({
+    key: 'actions',
+    header: label('الإجراءات', 'Actions'),
+    align: 'end' as const,
+    cell: (row: Row) => (
+      <UIButton
+        size="xs"
+        tone="secondary"
+        leadingIcon="edit"
+        onClick={() => open(kind, row)}
+      >
+        {label('تعديل', 'Edit')}
+      </UIButton>
+    ),
+  });
+  const nameColumn = {
+    key: 'name',
+    header: label('الاسم', 'Name'),
+    cell: name,
+  };
+  const statusColumn = {
+    key: 'status',
+    header: label('الحالة', 'Status'),
+    cell: (row: Row) => (
+      <StatusBadge dot tone={row.active ? 'success' : 'neutral'}>
+        {row.active ? label('نشط', 'Active') : label('غير نشط', 'Inactive')}
+      </StatusBadge>
+    ),
+  };
+  const pageSize = 20;
+  const tablePage = (kind: Kind, rows: Row[]) => {
+    const page = Math.min(
+      pages[kind] ?? 1,
+      Math.max(1, Math.ceil(rows.length / pageSize)),
+    );
+    return {
+      rows: rows.slice((page - 1) * pageSize, page * pageSize),
+      count: rows.length,
+      getRowKey: (row: Row) => (row.id ?? row.branch_id)!,
+      footer: (
+        <InventoryPager
+          page={page}
+          total={rows.length}
+          onPage={(next) =>
+            setPages((current) => ({ ...current, [kind]: next }))
+          }
+        />
+      ),
+    };
+  };
   return (
     <div className="grid gap-4">
       <PageHeader
         icon="settings"
+        actions={
+          organization && (
+            <>
+              {mode === 'zones' && (
+                <UIButton
+                  tone="secondary"
+                  size="sm"
+                  leadingIcon="plus"
+                  onClick={() => open('governorate')}
+                >
+                  {label('إضافة محافظة', 'Add Governorate')}
+                </UIButton>
+              )}
+              <UIButton
+                size="sm"
+                leadingIcon="plus"
+                onClick={() => open(mode === 'branches' ? 'branch' : 'zone')}
+              >
+                {mode === 'branches'
+                  ? label('إضافة فرع', 'Add Branch')
+                  : label('إضافة منطقة توصيل', 'Add Delivery Area')}
+              </UIButton>
+            </>
+          )
+        }
         title={
           mode === 'branches'
             ? label('الفروع', 'Branches')
@@ -200,6 +317,9 @@ export function OperationsConfig({
           onChange={(e) => {
             setOrg(e.target.value);
             setDraft(null);
+            setGovernorate('');
+            setBranch('');
+            setPages({});
           }}
         >
           {memberships.data?.map((m) => (
@@ -209,105 +329,181 @@ export function OperationsConfig({
           ))}
         </Select>
       )}
-      <div className="flex flex-wrap gap-2">
-        <TextInput
+      <FilterBar searchFilters={mode === 'zones' ? 3 : 2}>
+        <SearchInput
+          aria-label={label('بحث', 'Search')}
           placeholder={label('بحث', 'Search')}
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPages({});
+          }}
         />
         <Select
+          aria-label={label('الحالة', 'Status')}
           value={activeFilter}
-          onChange={(e) => setActiveFilter(e.target.value)}
+          onChange={(e) => {
+            setActiveFilter(e.target.value);
+            setPages({});
+          }}
         >
-          <option value="all">{label('الكل', 'All')}</option>
+          <option value="all">{label('جميع الحالات', 'All statuses')}</option>
           <option value="active">{label('نشط', 'Active')}</option>
           <option value="inactive">{label('غير نشط', 'Inactive')}</option>
         </Select>
-        <UIButton onClick={() => open(mode === 'branches' ? 'branch' : 'zone')}>
-          {mode === 'branches'
-            ? label('إضافة فرع', 'Add branch')
-            : label('إضافة منطقة', 'Add zone')}
-        </UIButton>
         {mode === 'zones' && (
-          <UIButton tone="secondary" onClick={() => open('governorate')}>
-            {label('إضافة محافظة', 'Add governorate')}
-          </UIButton>
+          <>
+            <Select
+              aria-label={label('المحافظة', 'Governorate')}
+              value={governorate}
+              onChange={(e) => {
+                setGovernorate(e.target.value);
+                setPages({});
+              }}
+            >
+              <option value="">
+                {label('جميع المحافظات', 'All governorates')}
+              </option>
+              {governorates.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {name(row)}
+                </option>
+              ))}
+            </Select>
+            <Select
+              aria-label={label('الفرع', 'Branch')}
+              value={branch}
+              onChange={(e) => {
+                setBranch(e.target.value);
+                setPages({});
+              }}
+            >
+              <option value="">{label('جميع الفروع', 'All branches')}</option>
+              {branches.map((row) => (
+                <option key={row.branch_id} value={row.branch_id}>
+                  {name(row)}
+                </option>
+              ))}
+            </Select>
+          </>
         )}
-      </div>
-      {mode === 'zones' && (
-        <SectionCard title={label('المحافظات', 'Governorates')}>
-          <div className="grid gap-2">
-            {config.data?.governorates.filter(matches).map((r) => (
-              <div
-                key={r.id}
-                className="flex flex-wrap items-center justify-between gap-2 border-b p-2"
-              >
-                <span>{name(r)}</span>
-                <StatusBadge tone={r.active ? 'success' : 'neutral'}>
-                  {r.active
-                    ? label('نشط', 'Active')
-                    : label('غير نشط', 'Inactive')}
-                </StatusBadge>
-                <UIButton
-                  tone="secondary"
-                  size="sm"
-                  onClick={() => open('governorate', r)}
-                >
-                  {label('تعديل', 'Edit')}
-                </UIButton>
-              </div>
-            ))}
-          </div>
-        </SectionCard>
+      </FilterBar>
+      {mode === 'branches' ? (
+        <DataTable<Row>
+          {...tablePage('branch', branches.filter(matches))}
+          columns={[
+            nameColumn,
+            {
+              key: 'code',
+              header: label('كود الفرع', 'Branch code'),
+              cell: (row) => <bdi>{row.code || '—'}</bdi>,
+            },
+            {
+              key: 'address',
+              header: label('العنوان', 'Address'),
+              cell: (row) => row.address || '—',
+            },
+            {
+              key: 'phone',
+              header: label('الهاتف', 'Phone'),
+              cell: (row) => <bdi>{row.phone || '—'}</bdi>,
+            },
+            statusColumn,
+            editColumn('branch'),
+          ]}
+        />
+      ) : (
+        <>
+          <DataTable<Row>
+            title={label('المحافظات', 'Governorates')}
+            {...tablePage(
+              'governorate',
+              governorates.filter(
+                (row) =>
+                  matches(row) && (!governorate || row.id === governorate),
+              ),
+            )}
+            columns={[
+              nameColumn,
+              {
+                key: 'area_count',
+                header: label('عدد المناطق', 'Delivery areas'),
+                cell: (row) =>
+                  zones.filter((zone) => zone.governorate_id === row.id).length,
+              },
+              statusColumn,
+              editColumn('governorate'),
+            ]}
+          />
+          <DataTable<Row>
+            title={label('مناطق التوصيل', 'Delivery Areas')}
+            {...tablePage(
+              'zone',
+              zones.filter(
+                (row) =>
+                  matches(row) &&
+                  (!governorate || row.governorate_id === governorate) &&
+                  (!branch || row.branch_ids?.includes(branch)),
+              ),
+            )}
+            columns={[
+              nameColumn,
+              {
+                key: 'governorate',
+                header: label('المحافظة', 'Governorate'),
+                cell: (row) => {
+                  const parent = governorates.find(
+                    (entry) => entry.id === row.governorate_id,
+                  );
+                  return parent ? name(parent) : '—';
+                },
+              },
+              {
+                key: 'branches',
+                header: label('الفروع', 'Branches'),
+                cell: (row) =>
+                  branches
+                    .filter(
+                      (entry) =>
+                        entry.branch_id &&
+                        row.branch_ids?.includes(entry.branch_id),
+                    )
+                    .map(name)
+                    .join(' · ') || '—',
+              },
+              {
+                key: 'fee',
+                header: label('رسوم التوصيل', 'Delivery fee'),
+                cell: (row) =>
+                  row.fee_minor == null
+                    ? '—'
+                    : formatCurrency(
+                        Number(row.fee_minor) / divisor,
+                        currency,
+                        language,
+                      ),
+              },
+              statusColumn,
+              editColumn('zone'),
+            ]}
+          />
+        </>
       )}
-      <SectionCard
-        title={
-          mode === 'branches'
-            ? label('الفروع', 'Branches')
-            : label('المناطق', 'Delivery areas')
-        }
-      >
-        <div className="grid gap-2">
-          {(mode === 'branches' ? config.data?.branches : config.data?.zones)
-            ?.filter(matches)
-            .map((r) => (
-              <div
-                key={r.id ?? r.branch_id}
-                className="flex flex-wrap items-center justify-between gap-3 border-b p-3"
-              >
-                <div>
-                  <strong>{name(r)}</strong>
-                  <p className="text-xs text-[#7A6E68]">
-                    {mode === 'branches'
-                      ? [r.code, r.area, r.address].filter(Boolean).join(' · ')
-                      : formatCurrency(
-                          Number(r.fee_minor ?? 0) / divisor,
-                          currency,
-                          language,
-                        )}
-                  </p>
-                </div>
-                <StatusBadge tone={r.active ? 'success' : 'neutral'}>
-                  {r.active
-                    ? label('نشط', 'Active')
-                    : label('غير نشط', 'Inactive')}
-                </StatusBadge>
-                <UIButton
-                  tone="secondary"
-                  size="sm"
-                  onClick={() =>
-                    open(mode === 'branches' ? 'branch' : 'zone', r)
-                  }
-                >
-                  {label('تعديل', 'Edit')}
-                </UIButton>
-              </div>
-            ))}
-        </div>
-      </SectionCard>
       <Dialog
         open={!!draft}
-        title={label('إعدادات التشغيل', 'Operational settings')}
+        title={
+          draft?.kind === 'branch'
+            ? draft.row.branch_id
+              ? label('تعديل الفرع', 'Edit Branch')
+              : label('إضافة فرع', 'Add Branch')
+            : draft?.kind === 'governorate'
+              ? draft.row.id
+                ? label('تعديل المحافظة', 'Edit Governorate')
+                : label('إضافة محافظة', 'Add Governorate')
+              : draft?.row.id
+                ? label('تعديل منطقة التوصيل', 'Edit Delivery Area')
+                : label('إضافة منطقة توصيل', 'Add Delivery Area')
+        }
         onClose={() => {
           if (!busy) setDraft(null);
         }}
@@ -329,8 +525,11 @@ export function OperationsConfig({
         {draft && (
           <form id="operations-form" onSubmit={save} className="grid gap-3">
             {error && <ErrorBanner message={error} />}
-            {field('name_en', 'الاسم بالإنجليزية', 'English name', true)}
-            {field('name_ar', 'الاسم بالعربية', 'Arabic name', true)}
+            <div className="grid gap-3 sm:grid-cols-2">
+              {' '}
+              {field('name_ar', 'الاسم بالعربية', 'Arabic name', true)}
+              {field('name_en', 'الاسم بالإنجليزية', 'English name', true)}
+            </div>
             {draft.kind === 'branch' && (
               <>
                 {field('code', 'كود الفرع', 'Branch code', true)}
@@ -351,73 +550,94 @@ export function OperationsConfig({
             )}
             {draft.kind === 'zone' && (
               <>
-                <Field label={label('المحافظة', 'Governorate')} required>
-                  <Select
-                    required
-                    value={draft.row.governorate_id ?? ''}
-                    onChange={(e) => update({ governorate_id: e.target.value })}
-                  >
-                    <option value="">{label('اختر', 'Choose')}</option>
-                    {config.data?.governorates.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {name(g)}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                {(['fee_minor', 'minimum_minor'] as const).map((key) => (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label={label('المحافظة', 'Governorate')} required>
+                    <Select
+                      required
+                      value={draft.row.governorate_id ?? ''}
+                      onChange={(e) =>
+                        update({ governorate_id: e.target.value })
+                      }
+                    >
+                      <option value="">{label('اختر', 'Choose')}</option>
+                      {config.data?.governorates.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {name(g)}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
                   <Field
-                    key={key}
                     label={
-                      key === 'fee_minor'
-                        ? label('رسوم التوصيل', 'Delivery fee')
-                        : label('الحد الأدنى', 'Minimum order')
+                      label('رسوم التوصيل', 'Delivery fee') +
+                      ' (' +
+                      currency +
+                      ')'
                     }
                     required
                   >
                     <TextInput
                       type="number"
                       min="0"
+                      max={1000000000 / divisor}
                       step={1 / divisor}
-                      value={Number(draft.row[key] ?? 0) / divisor}
+                      value={
+                        draft.row.fee_minor == null
+                          ? ''
+                          : draft.row.fee_minor / divisor
+                      }
                       onChange={(e) =>
                         update({
-                          [key]: Math.round(Number(e.target.value) * divisor),
+                          fee_minor:
+                            e.target.value === ''
+                              ? undefined
+                              : Math.round(Number(e.target.value) * divisor),
                         })
                       }
                       required
                     />
                   </Field>
-                ))}
-                {field(
-                  'estimated_minutes',
-                  'الوقت بالدقائق',
-                  'Estimated minutes',
-                )}
-                {field('notes', 'ملاحظات', 'Notes')}
-                <Field label={label('الفروع', 'Serving branches')}>
-                  {config.data?.branches.map((b) => (
-                    <label key={b.branch_id} className="flex gap-2">
-                      <input
-                        type="checkbox"
-                        checked={draft.row.branch_ids?.includes(b.branch_id!)}
-                        onChange={(e) =>
-                          update({
-                            branch_ids: e.target.checked
-                              ? [...(draft.row.branch_ids ?? []), b.branch_id!]
-                              : draft.row.branch_ids?.filter(
-                                  (id) => id !== b.branch_id,
-                                ),
-                          })
-                        }
-                      />
-                      {name(b)}
-                    </label>
-                  ))}
-                </Field>
+                </div>
+                <MultiSelectCheckbox
+                  placeholder={label('اختر الفروع', 'Select branches')}
+                  searchLabel={label('ابحث عن فرع', 'Search branches')}
+                  selectAllLabel={label(
+                    'اختيار كل الفروع النشطة',
+                    'Select all active branches',
+                  )}
+                  removeLabel={(branch) => label('إزالة ', 'Remove ') + branch}
+                  emptyLabel={label(
+                    'لا توجد فروع مطابقة',
+                    'No matching branches',
+                  )}
+                  value={draft.row.branch_ids ?? []}
+                  onChange={(branch_ids) => update({ branch_ids })}
+                  options={branches
+                    .filter(
+                      (branch) =>
+                        branch.active ||
+                        (branch.branch_id &&
+                          draft.row.branch_ids?.includes(branch.branch_id)),
+                    )
+                    .map((branch) => ({
+                      id: branch.branch_id!,
+                      label:
+                        name(branch) +
+                        (branch.active
+                          ? ''
+                          : label(' (غير نشط)', ' (Inactive)')),
+                      retainedOnly: !branch.active,
+                    }))}
+                />
+                {field('notes', 'ملاحظات (اختياري)', 'Notes (optional)')}
+                <Switch
+                  checked={draft.row.active}
+                  onCheckedChange={(active) => update({ active })}
+                  label={label('نشط', 'Active')}
+                />
               </>
             )}
-            {toggle('active', 'نشط', 'Active')}
+            {draft.kind !== 'zone' && toggle('active', 'نشط', 'Active')}
           </form>
         )}
       </Dialog>

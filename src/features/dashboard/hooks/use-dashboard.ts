@@ -29,7 +29,7 @@ export function useDashboard(roleHint: boolean | null = null) {
   const [selected, setSelected] = useState<any>(null),
     [receipt, setReceipt] = useState('');
   const actionLock = useRef(false);
-  const { session, identity, allowed, loading } = useStaffSession(
+  const { userId, session, identity, allowed, loading } = useStaffSession(
     roleHint,
     setSelected,
     setReceipt,
@@ -148,6 +148,7 @@ export function useDashboard(roleHint: boolean | null = null) {
   );
 
   return {
+    userId,
     founder,
     client,
     session,

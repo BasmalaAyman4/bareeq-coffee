@@ -29,6 +29,9 @@ jobs:
       - run: npm run build
         env:
           DEPLOY_TARGET: github-pages
+          BAREEQ_LOCAL_OFFLINE_PUBLIC_JWK: ${{ vars.BAREEQ_LOCAL_OFFLINE_PUBLIC_JWK }}
+          BAREEQ_OFFLINE_HOSTED_ORIGIN: ${{ vars.BAREEQ_OFFLINE_HOSTED_ORIGIN }}
+          BAREEQ_OFFLINE_HOSTED_API_ORIGIN: ${{ vars.BAREEQ_OFFLINE_HOSTED_API_ORIGIN }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

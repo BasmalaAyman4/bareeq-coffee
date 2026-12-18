@@ -14,8 +14,44 @@ import {
 } from '../inventory-availability';
 import { refreshOrderInventory } from '@/features/orders/hooks/use-orders';
 import type { ReceiptTracking } from '../receipt';
-export function useCounterOrder() {
-  const menu = useMenu();
+import { useInventoryAccess } from '@/features/inventory/hooks';
+import { saveCounterCatalog } from '../offline/catalog-storage';
+
+import {
+  checkOfflineCart,
+  restoreCart,
+  type OfflineRegisterController,
+} from '../offline/use-offline-register';
+import type { OfflineReceiptSnapshot } from '../offline/offline-receipt';
+
+export function useCounterOrder(
+  userId?: string,
+  offline?: OfflineRegisterController,
+) {
+  const inventoryAccess = useInventoryAccess(userId);
+  const [catalogStorageFailed, setCatalogStorageFailed] = useState(false);
+  const onlineMenu = useMenu();
+  const register = offline?.disconnected ? offline.register : undefined;
+  const offlineMode = !!register;
+  const menu = register
+    ? {
+        ...onlineMenu,
+        isPending: false,
+        isError: false,
+        data: {
+          ...register.catalog,
+          availability: [],
+          branches: [
+            {
+              id: register.enrollment.branchId,
+              name: register.enrollment.branchName,
+            },
+          ] as NonNullable<typeof onlineMenu.data>['branches'],
+        },
+      }
+    : onlineMenu;
+  const [offlineSnapshot, setOfflineSnapshot] =
+    useState<OfflineReceiptSnapshot>();
   const client = useQueryClient();
   const { language, isArabic } = useI18n();
   const [category, setCategory] = useState('all');
@@ -39,7 +75,22 @@ export function useCounterOrder() {
     token: string;
     quoteHash: string;
   } | null>(null);
+  const uncertaintyKey =
+    userId && offline?.enabled ? 'bareeq-counter-pending:' + userId : '';
   const retryPending = !!pendingSubmission.current;
+  const durableUncertainty = () =>
+    uncertaintyKey && localStorage.getItem(uncertaintyKey);
+  const restoredLease = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (register && restoredLease.current !== register.manifest.leaseId) {
+      restoredLease.current = register.manifest.leaseId;
+      setLines((previous) =>
+        previous.length ? previous : restoreCart(register),
+      );
+      setPayment('cash');
+    }
+    if (!register) restoredLease.current = undefined;
+  }, [register]);
   const [selectedBranch, setSelectedBranch] = useState('');
   const scope = useQuery({
     queryKey: ['counter-inventory', 'authorized-branches'],
@@ -54,20 +105,60 @@ export function useCounterOrder() {
     refetchInterval: 15000,
     retry: false,
   });
-  const authorizedBranches = (menu.data?.branches ?? []).filter((b) =>
-    scope.data?.includes(b.id),
-  );
-  const branchId = selectedBranch
-    ? authorizedBranches.some((b) => b.id === selectedBranch)
-      ? selectedBranch
-      : ''
-    : (authorizedBranches[0]?.id ?? '');
+  const authorizedBranches = offlineMode
+    ? (menu.data?.branches ?? [])
+    : (menu.data?.branches ?? []).filter((b) => scope.data?.includes(b.id));
+  const branchId =
+    register?.enrollment.branchId ??
+    (selectedBranch
+      ? authorizedBranches.some((b) => b.id === selectedBranch)
+        ? selectedBranch
+        : ''
+      : (authorizedBranches[0]?.id ?? ''));
   useEffect(() => {
     if (!selectedBranch && branchId) setSelectedBranch(branchId);
   }, [selectedBranch, branchId]);
+  const branchOrganization = inventoryAccess.data?.find((organization) =>
+    organization.branches.some((branch) => branch.id === branchId),
+  )?.organization_id;
+  useEffect(() => {
+    if (
+      !userId ||
+      !branchId ||
+      !branchOrganization ||
+      !menu.data ||
+      !inventoryAccess.isSuccess ||
+      offlineMode
+    )
+      return;
+    let current = true;
+    void saveCounterCatalog(
+      { employeeId: userId, branchId, organizationId: branchOrganization },
+      { products: menu.data.products, categories: menu.data.categories },
+      menu.dataUpdatedAt,
+    ).then(
+      () => {
+        if (current) setCatalogStorageFailed(false);
+      },
+      () => {
+        if (current) setCatalogStorageFailed(true);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [
+    userId,
+    branchId,
+    branchOrganization,
+    menu.data,
+    menu.dataUpdatedAt,
+    inventoryAccess.isSuccess,
+    offlineMode,
+  ]);
   const inventory = useQuery({
     queryKey: ['counter-inventory', branchId, 'catalog'],
-    enabled: !!branchId,
+    enabled: !offlineMode && !!branchId,
     queryFn: () => counterInventory<CatalogAvailability[]>(branchId),
     refetchInterval: 10000,
     retry: false,
@@ -79,12 +170,33 @@ export function useCounterOrder() {
       'cart',
       lines.map((l) => [l.key, l.quantity]),
     ],
-    enabled: !!branchId && lines.length > 0,
+    enabled: !offlineMode && !!branchId && lines.length > 0,
     queryFn: () => counterInventory<InventoryAvailability>(branchId, lines),
     refetchInterval: 10000,
     retry: false,
   });
+  const offlineCheck = (candidate: CounterLine[]) => {
+    try {
+      if (!register) return false;
+      checkOfflineCart(register, candidate);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const productAvailability = (product: Product) => {
+    if (register) {
+      const available = register.manifest.options.some(
+        (option) =>
+          option.paymentMethod === 'cash' &&
+          (option.item as { product_id: string }).product_id === product.id,
+      );
+      return {
+        available,
+        shortages: [],
+        issue: available ? null : 'PRODUCT_UNAVAILABLE',
+      };
+    }
     const options =
       inventory.data?.filter((row) => row.product_id === product.id) ?? [];
     return options.some((row) => row.available)
@@ -99,8 +211,13 @@ export function useCounterOrder() {
     inventory.data?.find(
       (row) => row.product_id === product.id && row.variant_id === id,
     );
-  const cartIssue =
-    lines.length && (cartInventory.isError || !cartInventory.data?.available)
+  const cartIssue = offlineMode
+    ? lines.length && !offlineCheck(lines)
+      ? isArabic
+        ? 'المخزون المخصص بدون إنترنت غير كافٍ.'
+        : 'Offline stock or product allowance is unavailable.'
+      : ''
+    : lines.length && (cartInventory.isError || !cartInventory.data?.available)
       ? inventoryMessage(
           cartInventory.isError
             ? { available: false, shortages: [] }
@@ -108,11 +225,12 @@ export function useCounterOrder() {
           language,
         )
       : '';
-  const canPay =
-    retryPending ||
-    (!!cartInventory.data?.available &&
-      !cartInventory.isError &&
-      !cartInventory.isPending);
+  const canPay = offlineMode
+    ? payment === 'cash' && offlineCheck(lines)
+    : retryPending ||
+      (!!cartInventory.data?.available &&
+        !cartInventory.isError &&
+        !cartInventory.isPending);
   const adding = useRef(false);
   const [validatingQuantity, setValidatingQuantity] = useState(false);
   const submitting = useRef(false);
@@ -166,15 +284,29 @@ export function useCounterOrder() {
       return;
     }
     setMessage('');
-    setLines((current) =>
-      current.flatMap((line) =>
-        line.key === key
-          ? quantity > 0
-            ? [{ ...line, quantity: Math.min(99, quantity) }]
-            : []
-          : [line],
-      ),
+    const updated = lines.flatMap((entry) =>
+      entry.key === key
+        ? quantity > 0
+          ? [{ ...entry, quantity: Math.min(99, quantity) }]
+          : []
+        : [entry],
     );
+    if (register && offline) {
+      adding.current = true;
+      void offline
+        .saveCart(updated)
+        .then(
+          () => setLines(updated),
+          () => {
+            setMessage(
+              isArabic ? 'تعذّر حفظ السلة.' : 'Could not save the cart.',
+            );
+          },
+        )
+        .finally(() => {
+          adding.current = false;
+        });
+    } else setLines(updated);
   };
   const candidateLines = (
     product: Product,
@@ -216,7 +348,7 @@ export function useCounterOrder() {
       'option',
       selectedCandidate?.map((l) => [l.key, l.quantity]),
     ],
-    enabled: !!branchId && !!selectedCandidate,
+    enabled: !offlineMode && !!branchId && !!selectedCandidate,
     queryFn: () =>
       counterInventory<InventoryAvailability>(branchId, selectedCandidate!),
     retry: false,
@@ -227,10 +359,11 @@ export function useCounterOrder() {
       : optionInventory.isError
         ? inventoryMessage({ available: false, shortages: [] }, language)
         : '';
-  const canAddOption =
-    !!optionInventory.data?.available &&
-    !optionInventory.isError &&
-    !optionInventory.isPending;
+  const canAddOption = offlineMode
+    ? !!selectedCandidate && offlineCheck(selectedCandidate)
+    : !!optionInventory.data?.available &&
+      !optionInventory.isError &&
+      !optionInventory.isPending;
   const addLine = async (
     product: Product,
     selectedVariantId: string | null,
@@ -252,6 +385,13 @@ export function useCounterOrder() {
         selectedVariantId,
         selectedModifierIds,
       );
+      if (register) {
+        checkOfflineCart(register, candidate);
+        await offline!.saveCart(candidate);
+        setLines(candidate);
+        setMessage('');
+        return true;
+      }
       const status = await counterInventory<InventoryAvailability>(
         branchId,
         candidate,
@@ -283,7 +423,7 @@ export function useCounterOrder() {
       adding.current ||
       submitting.current ||
       !productAvailability(product).available ||
-      inventory.isError
+      (!offlineMode && inventory.isError)
     )
       return;
     if (!product.variants.length && !product.modifiers.length) {
@@ -323,8 +463,41 @@ export function useCounterOrder() {
       })),
     };
     try {
+      if (offlineMode) {
+        if (pendingSubmission.current || durableUncertainty())
+          throw new Error(
+            isArabic
+              ? 'راجع الطلب السابق عند عودة الاتصال.'
+              : 'Reconnect to recover the previous online order before selling offline.',
+          );
+        if (
+          !window.confirm(
+            isArabic
+              ? 'هل استلمت المبلغ نقدًا؟'
+              : 'Confirm that you received the cash payment.',
+          )
+        )
+          return;
+        const snapshot = await offline!.sell(lines, crypto.randomUUID());
+        setLines([]);
+        setReceiptOrderId(null);
+        setOfflineSnapshot(snapshot);
+        setMessage(
+          isArabic
+            ? 'تم حفظ الطلب على الجهاز، وهيتزامن تلقائيًا لما الإنترنت يرجع.'
+            : 'Order saved on this device. It will sync automatically when you reconnect.',
+        );
+        return;
+      }
       const signature = JSON.stringify(order);
-      const retry = pendingSubmission.current;
+      const stored = durableUncertainty();
+      const retry =
+        pendingSubmission.current ||
+        (stored
+          ? (JSON.parse(stored) as NonNullable<
+              typeof pendingSubmission.current
+            >)
+          : null);
       if (retry && retry.signature !== signature)
         throw new Error('Retry the original order before making changes.');
       const request =
@@ -339,6 +512,8 @@ export function useCounterOrder() {
               ).join(''),
               quoteHash: (await api<any>('quote', { order })).quote_hash,
             };
+      if (uncertaintyKey)
+        localStorage.setItem(uncertaintyKey, JSON.stringify(request));
       pendingSubmission.current = request;
       const result = await api<any>('create', {
         order: { ...order, quote_hash: request.quoteHash },
@@ -347,6 +522,7 @@ export function useCounterOrder() {
       });
       if (result.price_changed) {
         pendingSubmission.current = null;
+        if (uncertaintyKey) localStorage.removeItem(uncertaintyKey);
         setMessage(
           'A menu price changed. Please review the updated total and press Pay again.',
         );
@@ -357,6 +533,7 @@ export function useCounterOrder() {
       setLastOrderId(result.id);
       setReceiptOrderId(result.id);
       pendingSubmission.current = null;
+      if (uncertaintyKey) localStorage.removeItem(uncertaintyKey);
       void refreshOrderInventory(client);
       setMessage(`Order #${result.number} is now in the active queue.`);
     } catch (error) {
@@ -367,8 +544,10 @@ export function useCounterOrder() {
         failure.status === 400 &&
         failure.code &&
         failure.code !== 'REQUEST_FAILED'
-      )
+      ) {
         pendingSubmission.current = null;
+        if (uncertaintyKey) localStorage.removeItem(uncertaintyKey);
+      }
       const details = (
         error as {
           shortages?: InventoryAvailability['shortages'];
@@ -411,7 +590,64 @@ export function useCounterOrder() {
     }
   };
 
+  const recoverOnlineOrder = async () => {
+    if (submitting.current || offline?.disconnected) return;
+    const stored = durableUncertainty();
+    if (!stored) return;
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const request = JSON.parse(stored) as NonNullable<
+        typeof pendingSubmission.current
+      >;
+      const result = await api<{
+        id?: string;
+        price_changed?: boolean;
+        tracking?: ReceiptTracking;
+      }>('create', {
+        order: {
+          ...JSON.parse(request.signature),
+          quote_hash: request.quoteHash,
+        },
+        key: request.key,
+        token: request.token,
+      });
+      if (!result.id && !result.price_changed)
+        throw new Error('ONLINE_ORDER_RECOVERY_FAILED');
+      localStorage.removeItem(uncertaintyKey);
+      pendingSubmission.current = null;
+      if (result.id) {
+        setLines([]);
+        setCheckoutReceipt({ id: result.id, tracking: result.tracking });
+        setLastOrderId(result.id);
+        setReceiptOrderId(result.id);
+        void refreshOrderInventory(client);
+      }
+      setMessage(
+        result.id
+          ? ''
+          : isArabic
+            ? 'راجع الأسعار قبل تسجيل الطلب.'
+            : 'Review the updated prices before selling.',
+      );
+    } catch {
+      setMessage(
+        isArabic
+          ? 'لم يتم تأكيد الطلب السابق بعد.'
+          : 'The previous order outcome is still uncertain.',
+      );
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  };
   return {
+    catalogStorageFailed,
+    offlineSnapshot,
+    setOfflineSnapshot,
+    offlineMode,
+    recoverOnlineOrder,
+    needsOnlineRecovery: () => !!durableUncertainty(),
     menu,
     receiptOrderId,
     checkoutTracking:
@@ -438,7 +674,12 @@ export function useCounterOrder() {
     setModifierIds,
     payment,
     setPayment: (value: 'cash' | 'card') => {
-      if (!pendingSubmission.current && !submitting.current) setPayment(value);
+      if (
+        (!offlineMode || value === 'cash') &&
+        !pendingSubmission.current &&
+        !submitting.current
+      )
+        setPayment(value);
     },
     busy,
     validatingQuantity,
@@ -461,7 +702,9 @@ export function useCounterOrder() {
     products,
     productAvailability,
     variantAvailability,
-    inventory,
+    inventory: offlineMode
+      ? { ...inventory, isError: false, isPending: false }
+      : inventory,
     cartIssue,
     canPay,
     retryPending,

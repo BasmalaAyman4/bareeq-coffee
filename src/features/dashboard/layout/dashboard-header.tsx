@@ -7,6 +7,7 @@ import { NoticeBanner } from '@/components/ui/feedback';
 import { BrandAvatar, BrandWordmark } from '@/components/brand';
 import { supabase } from '@/lib/supabase';
 import Link from '@/router';
+import { CounterConnection } from '@/features/counter/offline/counter-connection';
 
 export function DashboardHeader({
   founder,
@@ -32,6 +33,7 @@ export function DashboardHeader({
             <img src="/assets/bareeq-logo.png" alt={tr('Bareeq')} />
           </Link>
           <div className="dashboard-topbar-actions">
+            <CounterConnection isArabic={isArabic} />
             <LanguageToggle />
             <UIButton
               tone="secondary"

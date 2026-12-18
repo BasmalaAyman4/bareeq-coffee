@@ -49,6 +49,7 @@ export function useStaffSession(
   );
 
   return {
+    userId,
     session,
     identity,
     allowed,

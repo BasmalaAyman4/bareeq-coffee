@@ -1471,7 +1471,7 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
         'collected',
       );
       await db.query(
-        "update private.digital_buzzer_tokens set expires_at=now()-interval '1 minute' where order_id=$1",
+        'update private.digital_buzzer_tokens set expires_at=now()-make_interval(mins=>1) where order_id=$1',
         [id],
       );
       assert.equal(await service('bareeq_buzzer_public', [token]), null);
@@ -2665,6 +2665,587 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
         ).cash,
         true,
       );
+    },
+  );
+  await t.test(
+    'guided count approvals and cashier password policy',
+    async () => {
+      const count = (
+        action,
+        payload,
+        key = crypto.randomUUID(),
+        user = ids.owner,
+      ) =>
+        asRole('authenticated', user, () =>
+          rpc('management_command', [
+            org,
+            action,
+            key,
+            JSON.stringify(payload),
+          ]),
+        );
+      const service = (name, args) =>
+        asRole('service_role', null, () => rpc(name, args));
+      await db.query(
+        'update public.staff_roles set must_change_password=true where user_id=$1',
+        [ids.cashier],
+      );
+      await db.query(
+        'update public.organization_memberships set must_change_password=true where user_id=$1 and organization_id=$2',
+        [ids.cashier, org],
+      );
+      await migration('20261217190000_founder_count_and_cashier_passwords.sql');
+      assert.equal(
+        (
+          await db.query(
+            'select must_change_password from public.staff_roles where user_id=$1',
+            [ids.cashier],
+          )
+        ).rows[0].must_change_password,
+        false,
+      );
+      const employee = crypto.randomUUID();
+      await db.query('insert into auth.users(id,email) values($1,$2)', [
+        employee,
+        'guided-count-employee@example.invalid',
+      ]);
+      await service('bareeq_employee_provision', [
+        org,
+        ids.owner,
+        ids.owner,
+        employee,
+        '654321',
+        'Guided employee',
+        '',
+        '',
+        false,
+        [ids.branch],
+      ]);
+      await db.query('insert into auth.sessions(id,user_id) values($1,$1)', [
+        employee,
+      ]);
+      assert.equal(
+        await service('bareeq_staff', [employee, employee]),
+        'cashier',
+      );
+      await assert.rejects(
+        service('bareeq_employee_reset_authorize', [
+          org,
+          ids.cashier,
+          ids.cashier,
+          employee,
+        ]),
+        /FORBIDDEN/,
+      );
+      await service('bareeq_employee_reset_authorize', [
+        org,
+        ids.owner,
+        ids.owner,
+        employee,
+      ]);
+      await service('bareeq_password_done', [employee, false]);
+      assert.equal(await service('bareeq_staff', [employee, employee]), null);
+      const session = await count('count.create', {
+        branch_id: ids.branch,
+        mode: 'partial',
+        item_ids: [beans.id],
+      });
+      const detail = () =>
+        asRole('authenticated', ids.owner, () =>
+          rpc('management_read', [
+            org,
+            ids.branch,
+            'count',
+            1,
+            '',
+            session.id,
+            '',
+          ]),
+        );
+      const list = await asRole('authenticated', ids.owner, () =>
+        rpc('management_read', [
+          org,
+          ids.branch,
+          'counts',
+          1,
+          session.id,
+          null,
+          'in_progress',
+        ]),
+      );
+      assert.equal(list.rows[0].counted_count, 0);
+      assert.equal(list.summary.in_progress, 1);
+      assert.equal((await detail()).summary.can_approve, true);
+      assert.equal((await detail()).rows[0].expected, null);
+      await assert.rejects(
+        count('count.finalize', { id: session.id }),
+        /COUNT_INCOMPLETE/,
+      );
+      const previous = await balance();
+      await count('count.measure', {
+        id: session.id,
+        item_id: beans.id,
+        quantity: String(previous - 1),
+      });
+      await assert.rejects(
+        count(
+          'count.finalize',
+          { id: session.id },
+          crypto.randomUUID(),
+          ids.cashier,
+        ),
+        /FORBIDDEN/,
+      );
+      await cmd('waste', {
+        branch_id: ids.branch,
+        item_id: beans.id,
+        quantity: '2',
+        reason: 'Post-measurement movement',
+      });
+      const key = crypto.randomUUID();
+      const result = await count('count.finalize', { id: session.id }, key);
+      assert.deepEqual(
+        await count('count.finalize', { id: session.id }, key),
+        result,
+      );
+      await assert.rejects(
+        count('count.finalize', { id: session.id }),
+        /COUNT_INCOMPLETE/,
+      );
+      assert.equal(await balance(), previous - 3);
+      assert.equal((await detail()).summary.status, 'approved');
+      const ledger = await db.query(
+        "select quantity_change from public.stock_movements where reference_id=$1 and kind='adjustment'",
+        [session.id],
+      );
+      assert.deepEqual(
+        ledger.rows.map((row) => Number(row.quantity_change)),
+        [-1],
+      );
+    },
+  );
+  await t.test(
+    'simplified delivery areas preserve historical settings without blocking checkout',
+    async () => {
+      await migration('20261217195000_delivery_area_form.sql');
+      const owner = (name, args) =>
+        asRole('authenticated', ids.owner, () => rpc(name, args));
+      const config = await owner('operations_config', [org]);
+      const existing = config.zones.find(
+        (zone) => zone.name_en === 'Test zone',
+      );
+      await db.query(
+        'update public.delivery_zones set minimum_minor=90000, estimated_minutes=25 where id=$1',
+        [existing.id],
+      );
+      const save = (payload) =>
+        owner('operations_save', [org, 'zone', JSON.stringify(payload)]);
+      const draft = {
+        name_en: 'Simple area',
+        name_ar: 'منطقة',
+        governorate_id: existing.governorate_id,
+        fee_minor: 1000,
+        active: true,
+        branch_ids: [ids.branch],
+      };
+      const id = await save(draft);
+      await assert.rejects(
+        save({
+          ...draft,
+          name_en: 'Foreign area',
+          branch_ids: [ids.otherBranch],
+        }),
+        /INVALID_BRANCH_ASSIGNMENT/,
+      );
+      await assert.rejects(
+        save({ ...draft, name_en: 'Unassigned area', branch_ids: [] }),
+        /BRANCH_REQUIRED/,
+      );
+      await save({
+        ...draft,
+        id: existing.id,
+        version: existing.version,
+        name_en: existing.name_en,
+        name_ar: existing.name_ar,
+      });
+      const rows = (await owner('operations_config', [org])).zones;
+      assert.equal(Number(rows.find((row) => row.id === id).minimum_minor), 0);
+      assert.equal(rows.find((row) => row.id === id).estimated_minutes, null);
+      assert.equal(
+        rows.find((row) => row.id === existing.id).estimated_minutes,
+        25,
+      );
+      assert.equal(
+        Number(rows.find((row) => row.id === existing.id).minimum_minor),
+        90000,
+      );
+      const methods = await asRole('service_role', null, () =>
+        rpc('bareeq_checkout_methods', [ids.branch, 'delivery']),
+      );
+      assert.equal(
+        Number(
+          methods.zones.find((zone) => zone.id === existing.id).minimum_minor,
+        ),
+        0,
+      );
+      const quote = await db.query(
+        'select private.delivery_zone_quote($1,$2,100) value',
+        [existing.id, ids.branch],
+      );
+      assert.equal(Number(quote.rows[0].value.fee_minor), 1000);
+    },
+  );
+  await t.test(
+    'offline allocations reserve stock atomically and survive lease expiry and revocation',
+    async () => {
+      await migration('20261217200000_offline_counter_allocation.sql');
+      const device = crypto.randomUUID();
+      const allocate = (items, branch = ids.branch) =>
+        asRole(
+          'postgres',
+          ids.owner,
+          async () =>
+            (
+              await db.query(
+                'select private.offline_counter_allocate($1,$2,$3,$4,60,$5) lease',
+                [org, branch, ids.cashier, device, JSON.stringify(items)],
+              )
+            ).rows[0].lease,
+        );
+      const reserved = async () =>
+        Number(
+          (
+            await db.query(
+              'select reserved_quantity from public.stock_balances where item_id=$1 and branch_id=$2',
+              [beans.id, ids.branch],
+            )
+          ).rows[0].reserved_quantity,
+        );
+      const before = await balance();
+      const prior = await reserved();
+      await assert.rejects(
+        allocate({ [beans.id]: '1', [milk.id]: '999999999' }),
+        /OFFLINE_ALLOCATION_UNAVAILABLE/,
+      );
+      assert.equal(await reserved(), prior);
+      assert.equal(
+        (
+          await db.query(
+            'select count(*) n from private.offline_counter_leases',
+          )
+        ).rows[0].n,
+        0,
+      );
+      const replayItem = (
+        await db.query(
+          "select id from public.inventory_items where sku='collection-test'",
+        )
+      ).rows[0].id;
+      const lease = await allocate({
+        [beans.id]: String(before - prior - 1),
+        [replayItem]: '74',
+      });
+      assert.equal(await reserved(), before - 1);
+      await assert.rejects(
+        allocate({ [beans.id]: '1' }),
+        /offline_counter_one_open_lease/,
+      );
+      await assert.rejects(
+        cmd('waste', {
+          branch_id: ids.branch,
+          item_id: beans.id,
+          quantity: '2',
+          reason: 'Allocation guard',
+        }),
+        /INSUFFICIENT_STOCK/,
+      );
+      await assert.rejects(
+        create({ quantity: 2, fulfillment: 'dine_in', actor: ids.owner }),
+        /INSUFFICIENT_STOCK/,
+      );
+      await assert.rejects(
+        create({ source: 'web', fulfillment: 'takeaway', quantity: 2 }),
+        /INSUFFICIENT_STOCK/,
+      );
+      await migration('20261217201500_offline_counter_replay.sql');
+      const snapshot = await asRole(
+        'postgres',
+        ids.owner,
+        async () =>
+          (
+            await db.query('select private.offline_counter_pin($1,$2,$3) id', [
+              lease,
+              JSON.stringify([
+                {
+                  product_id: 'collection-test',
+                  quantity: 2,
+                  variant_id: null,
+                  modifier_ids: [],
+                },
+              ]),
+              'cash',
+            ])
+          ).rows[0].id,
+      );
+      const plan = (
+        await db.query(
+          'select total_minor from private.offline_counter_snapshots where id=$1',
+          [snapshot],
+        )
+      ).rows[0];
+      const transaction = crypto.randomUUID();
+      const occurred = new Date().toISOString();
+      const replay = async (key, amount = Number(plan.total_minor)) =>
+        (
+          await db.query(
+            'select private.offline_counter_replay($1,$2,$3,$4,$5,$6,$6) result',
+            [lease, key, snapshot, amount, occurred, ids.cashier],
+          )
+        ).rows[0].result;
+      const saved = await replay(transaction);
+      assert.equal(saved.status, 'synchronized', JSON.stringify(saved));
+      assert.deepEqual(await replay(transaction), saved);
+      await assert.rejects(
+        replay(transaction, 0),
+        /OFFLINE_IDEMPOTENCY_CONFLICT/,
+      );
+      const mismatch = await replay(crypto.randomUUID(), 0);
+      assert.equal(mismatch.status, 'requires_attention');
+      const collected = (
+        await db.query(
+          'select count(*) n from public.payments where order_id=$1 and status=$2',
+          [saved.order_id, 'collected'],
+        )
+      ).rows[0];
+      assert.equal(collected.n, 1);
+      const movements = (
+        await db.query(
+          'select quantity_change from public.stock_movements where order_id=$1',
+          [saved.order_id],
+        )
+      ).rows;
+      assert.equal(movements.length, 1);
+      const used = -Number(movements[0].quantity_change);
+      assert.equal(used, 37);
+      await migration('20261217202500_offline_counter_carts.sql');
+      const pinOption = (product_id) =>
+        asRole(
+          'postgres',
+          ids.owner,
+          async () =>
+            (
+              await db.query(
+                'select private.offline_counter_pin($1,$2,$3) id',
+                [
+                  lease,
+                  JSON.stringify([
+                    { product_id, quantity: 1, modifier_ids: [] },
+                  ]),
+                  'cash',
+                ],
+              )
+            ).rows[0].id,
+        );
+      await db.exec(
+        "insert into public.products(id,slug,name,category_id,price_minor) values('offline-extra','offline-extra','Offline extra','coffee',3000)",
+      );
+      await recipe('offline-extra', [{ item_id: beans.id, quantity: '2.5' }]);
+      const options = [
+        await pinOption('collection-test'),
+        await pinOption('offline-extra'),
+      ];
+      const selected = options.map((option_id) => ({ option_id, quantity: 1 }));
+      const total = (
+        await db.query(
+          'select sum(total_minor) n from private.offline_counter_snapshots where id=any($1::uuid[])',
+          [options],
+        )
+      ).rows[0].n;
+      await migration('20261217204000_offline_device_replay_gateway.sql');
+      const digest = 'a'.repeat(64);
+      const binding = (hash) =>
+        asRole('service_role', null, () =>
+          rpc('bareeq_offline_bind', [
+            lease,
+            device,
+            hash,
+            ids.owner,
+            ids.owner,
+          ]),
+        );
+      await binding(digest);
+      await binding(digest);
+      await assert.rejects(
+        binding('b'.repeat(64)),
+        /OFFLINE_DEVICE_ALREADY_BOUND/,
+      );
+      const workspaceArgs = [lease, device, digest, ids.cashier, ids.cashier];
+      const issued = await asRole('service_role', null, () =>
+        rpc('bareeq_offline_workspace', workspaceArgs),
+      );
+      assert.equal(issued.employeeId, ids.cashier);
+      assert.equal(issued.branchId, ids.branch);
+      assert.equal(issued.installationId, device);
+      assert.ok(issued.options.some((option) => option.id === options[0]));
+      assert.equal(issued.remaining[replayItem], '37000000');
+      const earlier = (
+        await db.query(
+          "select (((now() at time zone 'Africa/Cairo')::date-1)+time '23:30') at time zone 'Africa/Cairo' as value",
+        )
+      ).rows[0].value;
+      await db.query(
+        "update private.offline_counter_leases set issued_at=$2::timestamptz-make_interval(hours=>1), expires_at=$2::timestamptz+interval '7 hours' where id=$1",
+        [lease, earlier],
+      );
+      const mixedKey = crypto.randomUUID();
+      const mixedReplay = (selection = selected, hash = digest) =>
+        asRole('service_role', null, () =>
+          rpc('bareeq_offline_sync', [
+            lease,
+            device,
+            hash,
+            mixedKey,
+            JSON.stringify(selection),
+            total,
+            earlier,
+            ids.cashier,
+            ids.cashier,
+          ]),
+        );
+      await assert.rejects(mixedReplay(selected, 'b'.repeat(64)), /FORBIDDEN/);
+      const businessDays = (
+        await db.query(
+          "select ($1::timestamptz at time zone 'Africa/Cairo')::date::text sale_day,(now() at time zone 'Africa/Cairo')::date::text sync_day",
+          [earlier],
+        )
+      ).rows[0];
+      const reportFor = (day) =>
+        asRole('service_role', null, () =>
+          rpc('bareeq_report', [day, ids.branch, ids.owner, ids.owner]),
+        );
+      const beforeSaleDay = await reportFor(businessDays.sale_day);
+      const beforeSyncDay = await reportFor(businessDays.sync_day);
+      const mixed = await mixedReplay();
+      assert.equal(mixed.status, 'synchronized', JSON.stringify(mixed));
+      assert.deepEqual(await mixedReplay(), mixed);
+      await assert.rejects(
+        mixedReplay(selected.slice(0, 1)),
+        /OFFLINE_IDEMPOTENCY_CONFLICT/,
+      );
+      assert.equal(
+        (
+          await db.query(
+            'select count(*) n from public.order_items where order_id=$1',
+            [mixed.order_id],
+          )
+        ).rows[0].n,
+        2,
+      );
+      const dates = (
+        await db.query(
+          'select o.created_at,p.verified_at,r.processed_at from public.orders o join public.payments p on p.order_id=o.id join private.offline_counter_replays r on r.transaction_id=$2 where o.id=$1',
+          [mixed.order_id, mixedKey],
+        )
+      ).rows[0];
+      assert.equal(
+        new Date(dates.created_at).toISOString(),
+        new Date(earlier).toISOString(),
+      );
+      assert.equal(
+        new Date(dates.verified_at).toISOString(),
+        new Date(earlier).toISOString(),
+      );
+      assert.ok(new Date(dates.processed_at) > new Date(earlier));
+      const saleDay = await reportFor(businessDays.sale_day);
+      const syncDay = await reportFor(businessDays.sync_day);
+      assert.equal(
+        Number(saleDay.revenue_minor) - Number(beforeSaleDay.revenue_minor),
+        Number(total),
+      );
+      assert.equal(
+        Number(saleDay.collected_minor) - Number(beforeSaleDay.collected_minor),
+        Number(total),
+      );
+      assert.equal(syncDay.revenue_minor, beforeSyncDay.revenue_minor);
+      assert.equal(syncDay.collected_minor, beforeSyncDay.collected_minor);
+      const beanDebit = Number(
+        (
+          await db.query(
+            'select quantity_change from public.stock_movements where order_id=$1 and item_id=$2',
+            [mixed.order_id, beans.id],
+          )
+        ).rows[0].quantity_change,
+      );
+      await db.query(
+        'update private.offline_counter_leases set expires_at=now()-make_interval(mins=>1) where id=$1',
+        [lease],
+      );
+      await asRole('postgres', ids.owner, () =>
+        db.query('select private.offline_counter_revoke($1,$2)', [org, lease]),
+      );
+      assert.equal(await reserved(), before - 1 + beanDebit);
+      assert.equal(await balance(), before + beanDebit);
+      const state = (
+        await db.query(
+          'select revoked_at,closed_at from private.offline_counter_leases where id=$1',
+          [lease],
+        )
+      ).rows[0];
+      assert.ok(state.revoked_at);
+      assert.equal(state.closed_at, null);
+      await migration('20261217205000_offline_counter_close.sql');
+      const close = (id, transactions, user = ids.owner) =>
+        asRole(
+          'postgres',
+          user,
+          async () =>
+            (
+              await db.query(
+                'select private.offline_counter_close($1,$2,$3,$4) value',
+                [org, id, transactions, 'Verified test terminal journal'],
+              )
+            ).rows[0].value,
+        );
+      await assert.rejects(
+        close(lease, [transaction, mixedKey]),
+        /OFFLINE_REPLAY_NOT_SETTLED/,
+      );
+      assert.equal(await reserved(), before - 1 + beanDebit);
+      const unused = (
+        await db.query(
+          'insert into private.offline_counter_leases(organization_id,branch_id,employee_id,installation_id,expires_at) values($1,$2,$3,$4,now()+make_interval(hours=>1)) returning id',
+          [org, ids.branch2, ids.cashier, crypto.randomUUID()],
+        )
+      ).rows[0].id;
+      await db.query(
+        'insert into public.stock_balances(organization_id,branch_id,item_id,quantity,reserved_quantity) values($1,$2,$3,100,12) on conflict (organization_id,branch_id,item_id) do update set quantity=100,reserved_quantity=12',
+        [org, ids.branch2, beans.id],
+      );
+      await db.query(
+        'insert into private.offline_counter_allocations values($1,$2,12)',
+        [unused, beans.id],
+      );
+      await assert.rejects(close(unused, []), /OFFLINE_LEASE_STILL_ACTIVE/);
+      await db.query(
+        'update private.offline_counter_leases set expires_at=now() where id=$1',
+        [unused],
+      );
+      await assert.rejects(close(unused, [], ids.cashier), /FORBIDDEN/);
+      await assert.rejects(
+        close(unused, [crypto.randomUUID()]),
+        /OFFLINE_REPLAY_NOT_SETTLED/,
+      );
+      const closed = await close(unused, []);
+      assert.equal(closed.released[beans.id], 12);
+      assert.equal((await close(unused, [])).closed_at, closed.closed_at);
+      const stock = (
+        await db.query(
+          'select quantity,reserved_quantity from public.stock_balances where organization_id=$1 and branch_id=$2 and item_id=$3',
+          [org, ids.branch2, beans.id],
+        )
+      ).rows[0];
+      assert.equal(Number(stock.quantity), 100);
+      assert.equal(Number(stock.reserved_quantity), 0);
     },
   );
 });

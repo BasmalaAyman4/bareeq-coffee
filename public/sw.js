@@ -1,4 +1,54 @@
-self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    (async () => {
+      // Development can use the unversioned source worker without an offline shell.
+      if (!cashierBuild.startsWith('__')) {
+        const cache = await caches.open(cashierCache);
+        await cache.addAll(
+          [cashierDocument, ...cashierAssets].map(
+            (url) => new Request(url, { cache: 'reload', credentials: 'omit' }),
+          ),
+        );
+      }
+      await self.skipWaiting();
+    })(),
+  );
+});
+const cashierBuild = '__CASHIER_SHELL_VERSION__';
+const cashierScope = self.registration.scope;
+const cashierCachePrefix = 'bareeq-cashier-shell:' + cashierScope + ':';
+const cashierCache = cashierCachePrefix + cashierBuild;
+const cashierDocument = new URL('cashier/index.html', cashierScope).href;
+const cashierPaths = new Set(
+  ['cashier', 'cashier/', 'cashier/index.html'].map(
+    (path) => new URL(path, cashierScope).pathname,
+  ),
+);
+const cashierAssets = ['app.js', 'style.css', 'tailwind.css'].map(
+  (name) => new URL(name + '?v=' + cashierBuild, cashierScope).href,
+);
+cashierAssets.push(new URL('assets/bareeq-logo.png', cashierScope).href);
+self.addEventListener('fetch', (event) => {
+  if (cashierBuild.startsWith('__') || event.request.method !== 'GET') return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+  if (event.request.mode === 'navigate' && cashierPaths.has(url.pathname)) {
+    event.respondWith(
+      fetch(event.request).catch(
+        async () =>
+          (await (await caches.open(cashierCache)).match(cashierDocument)) ||
+          Response.error(),
+      ),
+    );
+  } else if (cashierAssets.includes(url.href)) {
+    event.respondWith(
+      (async () =>
+        (await (await caches.open(cashierCache)).match(url.href)) ||
+        fetch(event.request))(),
+    );
+  }
+});
+
 self.addEventListener('activate', (event) =>
   event.waitUntil(self.clients.claim()),
 );
