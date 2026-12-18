@@ -33,6 +33,8 @@ export async function counterInventory<T>(
   branch: string,
   lines?: CounterLine[],
 ) {
+  if (typeof navigator !== 'undefined' && !navigator.onLine)
+    throw new Error('COUNTER_INVENTORY_OFFLINE');
   const { data, error } = await supabase.rpc('counter_inventory_status', {
     p_branch: branch,
     p_items: lines ? inventoryLines(lines) : null,

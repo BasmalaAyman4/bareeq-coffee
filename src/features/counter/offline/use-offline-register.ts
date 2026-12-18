@@ -104,6 +104,7 @@ async function writeOfflineCart(
   lines: CounterLine[],
 ) {
   const cart = cartOptions(register, lines);
+  let validationError: unknown;
   return counterStore<string>(
     ['offline-workspaces'],
     'readwrite',
@@ -122,11 +123,31 @@ async function writeOfflineCart(
           return;
         }
         const cartRevision = crypto.randomUUID();
+        try {
+          if (cart.length)
+            projectOfflineSale(
+              { ...state, cart, cartRevision },
+              {
+                partition: register.partition,
+                leaseId: state.leaseId,
+                cartRevision,
+                transactionId: 'preview',
+                payment: { method: 'cash', collected: true },
+              },
+              Date.now(),
+            );
+        } catch (error) {
+          validationError = error;
+          tx.abort();
+          return;
+        }
         store.put({ ...state, cart, cartRevision }, register.partition);
         finish(cartRevision);
       };
     },
-  );
+  ).catch((error) => {
+    throw validationError ?? error;
+  });
 }
 
 async function synchronize(employeeId: string) {
