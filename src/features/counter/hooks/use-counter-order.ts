@@ -144,9 +144,10 @@ export function useCounterOrder(
   useEffect(() => {
     if (!selectedBranch && branchId) setSelectedBranch(branchId);
   }, [selectedBranch, branchId]);
-  const branchOrganization = inventoryAccess.data?.find((organization) =>
+  const branchContext = inventoryAccess.data?.find((organization) =>
     organization.branches.some((branch) => branch.id === branchId),
-  )?.organization_id;
+  );
+  const branchOrganization = branchContext?.organization_id;
   useEffect(() => {
     if (
       !userId ||
@@ -164,7 +165,34 @@ export function useCounterOrder(
       menu.dataUpdatedAt,
     ).then(
       () => {
-        if (current) setCatalogStorageFailed(false);
+        if (current) {
+          setCatalogStorageFailed(false);
+          const branchName = authorizedBranches.find(
+            (branch) => branch.id === branchId,
+          )?.name;
+          if (
+            offline?.enabled &&
+            offline.connection === 'online' &&
+            !offline.register &&
+            branchName &&
+            branchContext
+          )
+            void offline
+              .initializeAutomatically({
+                organizationId: branchOrganization,
+                branchId,
+                branchName,
+                currency: branchContext.currency,
+              })
+              .catch(() => {
+                if (current)
+                  setMessage(
+                    isArabic
+                      ? 'البيع بدون إنترنت غير متاح لهذا الجهاز.'
+                      : 'Offline selling is unavailable on this device.',
+                  );
+              });
+        }
       },
       () => {
         if (current) setCatalogStorageFailed(true);
@@ -181,6 +209,7 @@ export function useCounterOrder(
     menu.dataUpdatedAt,
     inventoryAccess.isSuccess,
     offlineMode,
+    offline?.connection,
   ]);
   const inventory = useQuery({
     queryKey: ['counter-inventory', branchId, 'catalog'],

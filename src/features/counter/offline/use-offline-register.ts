@@ -337,6 +337,59 @@ export function useOfflineRegister(employeeId?: string) {
       scopedRegister
         ? writeOfflineCart(scopedRegister, lines)
         : Promise.reject(new Error('OFFLINE_WORKSPACE_NOT_INITIALIZED')),
+    async initializeAutomatically(scope: {
+      organizationId: string;
+      branchId: string;
+      branchName: string;
+      currency: string;
+    }) {
+      const key = localOfflineKey();
+      if (
+        !key ||
+        !employeeId ||
+        connection !== 'online' ||
+        (await readEnrollment(employeeId))
+      )
+        return;
+      const identity = await counterStore<{
+        installationId: string;
+        deviceSecret: string;
+      }>(['metadata'], 'readwrite', (tx, finish) => {
+        const store = tx.objectStore('metadata');
+        const installation = store.get('installation-id');
+        installation.onsuccess = () => {
+          if (!installation.result) {
+            tx.abort();
+            return;
+          }
+          const credentialKey = 'offline-device-secret:' + employeeId;
+          const credential = store.get(credentialKey);
+          credential.onsuccess = () => {
+            const deviceSecret =
+              credential.result ??
+              Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) =>
+                v.toString(16).padStart(2, '0'),
+              ).join('');
+            if (!credential.result) store.add(deviceSecret, credentialKey);
+            finish({ installationId: installation.result, deviceSecret });
+          };
+        };
+      });
+      const signed = await api<SignedCounterWorkspace>('offline_initialize', {
+        organization_id: scope.organizationId,
+        branch_id: scope.branchId,
+        installation_id: identity.installationId,
+        device_secret: identity.deviceSecret,
+      });
+      const leaseId = (JSON.parse(signed.payload) as { leaseId: string })
+        .leaseId;
+      await initializeRegister(
+        { ...scope, ...identity, leaseId, employeeId, employeeName: 'Cashier' },
+        signed,
+        key,
+      );
+      await refresh();
+    },
     async initialize(device: DeviceEnrollment) {
       const key = localOfflineKey();
       if (!key || !employeeId || device.employeeId !== employeeId)

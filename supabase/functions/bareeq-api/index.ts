@@ -340,13 +340,25 @@ Deno.serve(async (req) => {
         break;
       }
       case 'offline_bind':
+      case 'offline_initialize':
       case 'offline_workspace':
       case 'offline_sync': {
-        if (Deno.env.get('BAREEQ_OFFLINE_TEST_GATEWAY') !== 'enabled')
+        const automatic =
+          Deno.env.get('BAREEQ_OFFLINE_AUTOMATIC') === 'enabled';
+        if (
+          !automatic &&
+          Deno.env.get('BAREEQ_OFFLINE_TEST_GATEWAY') !== 'enabled'
+        )
           throw new Error('FORBIDDEN');
         const binding = body.action === 'offline_bind';
         const synchronizing = body.action === 'offline_sync';
-        const fields = ['lease_id', 'installation_id', 'device_secret'];
+        const initializing = body.action === 'offline_initialize';
+        if (initializing && !automatic) throw new Error('FORBIDDEN');
+        const fields = [
+          'installation_id',
+          'device_secret',
+          ...(initializing ? ['organization_id', 'branch_id'] : ['lease_id']),
+        ];
         if (synchronizing)
           fields.push(
             'transaction_id',
@@ -368,16 +380,17 @@ Deno.serve(async (req) => {
           'BAREEQ_OFFLINE_TEST_CASHIER_ID',
         );
         if (
-          !restrictedLease ||
-          !restrictedInstallation ||
-          !restrictedCashier ||
-          body.lease_id !== restrictedLease ||
-          body.installation_id !== restrictedInstallation ||
-          (!binding && actor.user !== restrictedCashier)
+          !automatic &&
+          (!restrictedLease ||
+            !restrictedInstallation ||
+            !restrictedCashier ||
+            body.lease_id !== restrictedLease ||
+            body.installation_id !== restrictedInstallation ||
+            (!binding && actor.user !== restrictedCashier))
         )
           throw new Error('FORBIDDEN');
         const args = {
-          p_lease: uuid(body.lease_id),
+          ...(initializing ? {} : { p_lease: uuid(body.lease_id) }),
           p_installation: uuid(body.installation_id),
           p_hash: await hash(secret),
           p_user: actor.user,
@@ -389,8 +402,6 @@ Deno.serve(async (req) => {
         } else if (!synchronizing) {
           const signingKey = Deno.env.get('BAREEQ_OFFLINE_SIGNING_JWK');
           if (!signingKey) throw new Error('OFFLINE_SIGNING_UNAVAILABLE');
-          const workspace = await rpc('bareeq_offline_workspace', args);
-          const payload = JSON.stringify(workspace);
           const key = await crypto.subtle.importKey(
             'jwk',
             JSON.parse(signingKey),
@@ -398,6 +409,14 @@ Deno.serve(async (req) => {
             false,
             ['sign'],
           );
+          const workspace = initializing
+            ? await rpc('bareeq_offline_initialize', {
+                ...args,
+                p_org: uuid(body.organization_id),
+                p_branch: uuid(body.branch_id),
+              })
+            : await rpc('bareeq_offline_workspace', args);
+          const payload = JSON.stringify(workspace);
           const signature = new Uint8Array(
             await crypto.subtle.sign(
               { name: 'ECDSA', hash: 'SHA-256' },

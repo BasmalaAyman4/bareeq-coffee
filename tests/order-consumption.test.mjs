@@ -3246,6 +3246,50 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
       ).rows[0];
       assert.equal(Number(stock.quantity), 100);
       assert.equal(Number(stock.reserved_quantity), 0);
+      await migration('20261218173000_offline_counter_initialize.sql');
+      const initialize = (installation, user = ids.cashier, orgId = org) =>
+        asRole('service_role', null, () =>
+          rpc('bareeq_offline_initialize', [
+            orgId,
+            ids.branch2,
+            installation,
+            'a'.repeat(64),
+            user,
+            user,
+          ]),
+        );
+      const automaticDevice = crypto.randomUUID();
+      await assert.rejects(initialize(automaticDevice, ids.owner), /FORBIDDEN/);
+      await assert.rejects(
+        initialize(automaticDevice, ids.cashier, crypto.randomUUID()),
+        /FORBIDDEN/,
+      );
+      await db.query(
+        'insert into public.membership_branches(organization_id,user_id,branch_id) values($1,$2,$3) on conflict do nothing',
+        [org, ids.cashier, ids.branch2],
+      );
+      const automatic = await initialize(automaticDevice);
+      assert.equal(automatic.installationId, automaticDevice);
+      assert.ok(automatic.options.length > 0);
+      assert.equal(
+        (await initialize(automaticDevice)).leaseId,
+        automatic.leaseId,
+      );
+      await assert.rejects(
+        initialize(crypto.randomUUID()),
+        /OFFLINE_BRANCH_DEVICE_IN_USE/,
+      );
+      const allocated = (
+        await db.query(
+          'select quantity,reserved_quantity from public.stock_balances where organization_id=$1 and branch_id=$2 and item_id=$3',
+          [org, ids.branch2, beans.id],
+        )
+      ).rows[0];
+      assert.equal(Number(allocated.quantity), 100);
+      assert.ok(
+        Number(allocated.reserved_quantity) > 0 &&
+          Number(allocated.reserved_quantity) <= 10,
+      );
     },
   );
 });

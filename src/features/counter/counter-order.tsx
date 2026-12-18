@@ -1,10 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { UIButton } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/modal';
-import {
-  counterStore,
-  type DeviceEnrollment,
-} from './offline/register-storage';
 import type { OfflineRegisterController } from './offline/use-offline-register';
 import { CounterCart } from '@/features/counter/components/counter-cart';
 import { CounterMenu } from '@/features/counter/components/counter-menu';
@@ -22,19 +18,7 @@ export function CounterOrder({
   const { isArabic } = useI18n();
   const controller = useCounterOrder(userId, offline);
   const [details, setDetails] = useState(false);
-  const [enrollment, setEnrollment] = useState('');
-  const [enrollmentError, setEnrollmentError] = useState('');
-  const [installation, setInstallation] = useState('');
   const label = (ar: string, en: string) => (isArabic ? ar : en);
-  useEffect(() => {
-    if (!details || !offline?.enabled) return;
-    void counterStore<string>(['metadata'], 'readonly', (tx, finish) => {
-      const query = tx.objectStore('metadata').get('installation-id');
-      query.onsuccess = () => finish(query.result ?? '');
-    })
-      .then(setInstallation)
-      .catch(() => {});
-  }, [details, offline?.enabled]);
   return (
     <section className="grid min-w-0 gap-3 md:h-[max(24rem,calc(100dvh-10rem))] md:grid-cols-[minmax(0,1fr)_clamp(17rem,26vw,23rem)]">
       {offline?.enabled && (
@@ -61,42 +45,13 @@ export function CounterOrder({
         title={label('الطلبات على هذا الجهاز', 'Device orders')}
         onClose={() => setDetails(false)}
       >
-        {offline?.connection === 'online' && !offline.register && (
-          <form
-            className="grid gap-2"
-            onSubmit={async (event) => {
-              event.preventDefault();
-              setEnrollmentError('');
-              try {
-                await offline.initialize(
-                  JSON.parse(enrollment) as DeviceEnrollment,
-                );
-                setEnrollment('');
-              } catch (error) {
-                setEnrollmentError(
-                  error instanceof Error ? error.message : 'Enrollment failed',
-                );
-              }
-            }}
-          >
-            <p className="text-xs">
-              {label('معرّف الجهاز', 'Installation ID')}:{' '}
-              <bdi>{installation || '—'}</bdi>
-            </p>
-            <label className="grid gap-1">
-              {label('بيانات تصريح الجهاز', 'Device enrollment details')}
-              <textarea
-                value={enrollment}
-                onChange={(event) => setEnrollment(event.target.value)}
-                required
-                className="w-full rounded-lg border p-2 text-sm"
-              />
-            </label>
-            <UIButton type="submit" size="sm">
-              {label('تهيئة الجهاز', 'Initialize device')}
-            </UIButton>
-            {enrollmentError && <p role="alert">{enrollmentError}</p>}
-          </form>
+        {!offline?.register && (
+          <p className="text-xs" role="status">
+            {label(
+              'البيع بدون إنترنت غير متاح حاليًا.',
+              'Offline selling is currently unavailable.',
+            )}
+          </p>
         )}
         <ul className="grid gap-2">
           {offline?.receipts
