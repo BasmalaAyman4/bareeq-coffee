@@ -11,11 +11,15 @@ import {
   readEnrollment,
   readOfflineSales,
   restoreRegister,
+  refreshSettledSnapshot,
   type DeviceEnrollment,
   type OfflineRegister,
   type QueueEntry,
 } from './register-storage';
-import type { SignedCounterWorkspace } from './workspace-verification';
+import {
+  verifyCounterWorkspace,
+  type SignedCounterWorkspace,
+} from './workspace-verification';
 import type { OfflineReceiptSnapshot } from './offline-receipt';
 
 const gatewayArgs = (device: DeviceEnrollment) => ({
@@ -171,10 +175,17 @@ async function synchronize(employeeId: string) {
     async (lock) => {
       if (!lock) return;
       const rows = await readOfflineSales(partition);
+      let synchronized = false;
       for (const { entry, sale } of rows.sort(
         (a, b) => a.entry.createdAt - b.entry.createdAt,
       )) {
-        if (entry.state !== 'pending' || (entry.retryAt ?? 0) > Date.now())
+        const awaitingStockReview =
+          entry.state === 'requires_attention' &&
+          entry.issue === 'INSUFFICIENT_STOCK';
+        if (
+          (!awaitingStockReview && entry.state !== 'pending') ||
+          (entry.retryAt ?? 0) > Date.now()
+        )
           continue;
         let next: QueueEntry;
         try {
@@ -203,6 +214,7 @@ async function synchronize(employeeId: string) {
               ...entry,
               state: 'requires_attention',
               issue: result.issue,
+              retryAt: Date.now() + 60000,
             };
           else throw new Error('OFFLINE_ACKNOWLEDGEMENT_INVALID');
         } catch (error) {
@@ -229,7 +241,23 @@ async function synchronize(employeeId: string) {
             sale.transactionId,
           ]);
         });
+        if (next.state === 'synchronized') synchronized = true;
         if (next.state === 'pending') break;
+      }
+      if (synchronized && navigator.onLine) {
+        const key = localOfflineKey();
+        const storedManifest =
+          key &&
+          (await verifyCounterWorkspace(stored.signed, key, device).catch(
+            () => undefined,
+          ));
+        if (key && storedManifest?.snapshotOnly) {
+          const signed = await api<SignedCounterWorkspace>(
+            'offline_workspace',
+            gatewayArgs(device),
+          );
+          await refreshSettledSnapshot(device, signed, key);
+        }
       }
     },
   );

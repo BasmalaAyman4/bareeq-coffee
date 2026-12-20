@@ -186,3 +186,28 @@ desktop thermal printer tests.
 - Store an immutable server request digest and canonical response keyed by organization and stable client transaction ID. Compare digests on retry before returning the original order and receipt. Use a single database commit for order, actual payment, stock consumption, and idempotency. Preserve paid exceptions for reconciliation.
 - Serialize synchronization with a cross-tab lease. Replay sales first, then dependent preparation transitions in order. Retry transient failures with backoff and surface conflicts. Evaluate the final preparation state before sending notifications, including suppression of a stale Ready event for a Collected order.
 - Keep offline selling disabled through staging verification. Verify storage quota, browser restarts, updates with pending transactions, replay after a lost response, revocation, cross-channel allocation races, and physical tablet and printer behavior. Use a freshly verified recovery point before any production schema rollout.
+
+## Snapshot-based offline sales and Founder reconciliation
+
+The snapshot migration initializes authorized cash workspaces with current free
+branch balances and pinned base recipes. It makes no new reservations. An
+offline sale debits only its local projection at checkout. Replay uses the
+existing order, payment and inventory transaction. Stock conflicts retain their
+original receipt reference, timestamp, cash amount and recipe requirements.
+
+Founder Orders includes a Sync conflicts filter and a separate collected-cash
+subtotal for open issues. After recording actual inventory through existing
+inventory workflows, an authorized Founder can retry a snapshot stock conflict.
+The retry records one order, one collected payment and the corresponding
+inventory movements, using the original sale time for reports. A successful
+retry leaves the subtotal and appears in authoritative collections. The retry
+is atomic, audited and idempotent. Price, recipe, payment and authorization
+conflicts remain available for further review.
+
+The hosted database preflight found no offline leases, positive reservations
+or replay conflicts. There were no hosted reservation records to settle.
+Legacy installations elsewhere still require the verified lease-closure
+procedure before switching workspaces. Expiration alone cannot release
+reserved stock. The new snapshot and reconciliation migrations and Pages
+release remain pending a freshly verified recovery point. The hosted browser
+checkout, restart, synchronization and physical receipt tests remain pending.

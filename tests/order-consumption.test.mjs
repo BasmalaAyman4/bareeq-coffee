@@ -3290,6 +3290,125 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
         Number(allocated.reserved_quantity) > 0 &&
           Number(allocated.reserved_quantity) <= 10,
       );
+      await migration('20261220173000_offline_inventory_snapshots.sql');
+      const one = await initialize(crypto.randomUUID());
+      const two = await initialize(crypto.randomUUID());
+      assert.notEqual(one.leaseId, two.leaseId);
+      assert.deepEqual(one.remaining, two.remaining);
+      assert.equal(
+        Number(one.remaining[beans.id]),
+        (Number(allocated.quantity) - Number(allocated.reserved_quantity)) *
+          1000000,
+      );
+      const snapshotAllocations = (
+        await db.query(
+          'select count(*) n from private.offline_counter_allocations where lease_id in ($1,$2)',
+          [one.leaseId, two.leaseId],
+        )
+      ).rows[0].n;
+      assert.equal(snapshotAllocations, 0);
+      const afterSnapshot = (
+        await db.query(
+          'select reserved_quantity from public.stock_balances where organization_id=$1 and branch_id=$2 and item_id=$3',
+          [org, ids.branch2, beans.id],
+        )
+      ).rows[0].reserved_quantity;
+      assert.equal(afterSnapshot, allocated.reserved_quantity);
+      const option = one.options.find(
+        (option) => option.item.product_id === 'offline-extra',
+      );
+      assert.ok(option);
+      const readOrders = () =>
+        db
+          .query('select count(*) n from public.orders')
+          .then((r) => r.rows[0].n);
+      const originalOrders = await readOrders();
+      await cmd('waste', {
+        branch_id: ids.branch2,
+        item_id: beans.id,
+        quantity: String(
+          Number(allocated.quantity) - Number(allocated.reserved_quantity) - 1,
+        ),
+        reason: 'Concurrent online stock reduction',
+      });
+      const attemptId = crypto.randomUUID();
+      const soldAt = new Date().toISOString();
+      const offlineReplay = () =>
+        asRole('service_role', null, () =>
+          rpc('bareeq_offline_sync', [
+            one.leaseId,
+            one.installationId,
+            'a'.repeat(64),
+            attemptId,
+            JSON.stringify([{ option_id: option.id, quantity: 1 }]),
+            option.priceMinor,
+            soldAt,
+            ids.cashier,
+            ids.cashier,
+          ]),
+        );
+      const conflict = await offlineReplay();
+      assert.deepEqual(conflict, {
+        status: 'requires_attention',
+        issue: 'INSUFFICIENT_STOCK',
+      });
+      assert.deepEqual(await offlineReplay(), conflict);
+      assert.equal(await readOrders(), originalOrders);
+      const retained = (
+        await db.query(
+          'select collected_minor from private.offline_counter_replays where lease_id=$1 and transaction_id=$2',
+          [one.leaseId, attemptId],
+        )
+      ).rows[0];
+      assert.equal(Number(retained.collected_minor), Number(option.priceMinor));
+      await migration('20261220183000_offline_conflict_reconciliation.sql');
+      const conflicts = (user) =>
+        asRole('authenticated', user, () =>
+          rpc('bareeq_offline_conflicts', []),
+        );
+      const resolve = (user) =>
+        asRole('authenticated', user, () =>
+          rpc('bareeq_resolve_offline_conflict', [one.leaseId, attemptId]),
+        );
+      assert.deepEqual(await conflicts(ids.cashier), []);
+      const review = (await conflicts(ids.owner)).find(
+        (row) => row.transactionId === attemptId,
+      );
+      assert.ok(
+        review?.ingredients.some((ingredient) => ingredient.shortage > 0),
+      );
+      assert.equal(review.collectedMinor, Number(option.priceMinor));
+      await assert.rejects(resolve(ids.cashier), /FORBIDDEN/);
+      await assert.rejects(resolve(ids.owner), /INSUFFICIENT_STOCK/);
+      assert.equal(await readOrders(), originalOrders);
+      await db.query(
+        'update public.stock_balances set quantity=100 where organization_id=$1 and branch_id=$2 and item_id=$3',
+        [org, ids.branch2, beans.id],
+      );
+      const resolved = await resolve(ids.owner);
+      assert.equal(resolved.status, 'synchronized');
+      assert.deepEqual(await resolve(ids.owner), resolved);
+      assert.deepEqual(await offlineReplay(), resolved);
+      assert.ok(
+        !(await conflicts(ids.owner)).some(
+          (row) => row.transactionId === attemptId,
+        ),
+      );
+      const payment = await db.query(
+        'select amount_minor, verified_at from public.payments where order_id=$1',
+        [resolved.order_id],
+      );
+      assert.equal(payment.rows.length, 1);
+      assert.equal(
+        Number(payment.rows[0].amount_minor),
+        Number(option.priceMinor),
+      );
+      assert.equal(new Date(payment.rows[0].verified_at).toISOString(), soldAt);
+      const movementCount = await db.query(
+        'select count(*) n from public.stock_movements where order_id=$1 and item_id=$2',
+        [resolved.order_id, beans.id],
+      );
+      assert.equal(movementCount.rows[0].n, 1);
     },
   );
 });

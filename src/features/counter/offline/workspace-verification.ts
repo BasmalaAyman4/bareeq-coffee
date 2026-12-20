@@ -10,6 +10,7 @@ export type CounterWorkspaceScope = {
 
 export type VerifiedCounterWorkspace = CounterWorkspaceScope & {
   version: 1;
+  snapshotOnly?: boolean;
   issuedAt: number;
   expiresAt: number;
   remaining: Record<string, string>;

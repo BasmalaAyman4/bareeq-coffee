@@ -14,7 +14,6 @@ import {
 } from '../inventory-availability';
 import { refreshOrderInventory } from '@/features/orders/hooks/use-orders';
 import type { ReceiptTracking } from '../receipt';
-import { useInventoryAccess } from '@/features/inventory/hooks';
 import { saveCounterCatalog } from '../offline/catalog-storage';
 
 import {
@@ -28,7 +27,6 @@ export function useCounterOrder(
   userId?: string,
   offline?: OfflineRegisterController,
 ) {
-  const inventoryAccess = useInventoryAccess(userId);
   const [catalogStorageFailed, setCatalogStorageFailed] = useState(false);
   const onlineMenu = useMenu();
   const [networkOffline, setNetworkOffline] = useState(
@@ -119,21 +117,23 @@ export function useCounterOrder(
   }, [register]);
   const [selectedBranch, setSelectedBranch] = useState('');
   const scope = useQuery({
-    queryKey: ['counter-inventory', 'authorized-branches'],
+    queryKey: ['counter-inventory', 'authorized-branches', userId],
     queryFn: async () => {
       const r = await supabase
         .from('organization_branches')
-        .select('branch_id')
+        .select('branch_id,organization_id')
         .eq('active', true);
       if (r.error) throw r.error;
-      return r.data.map((b) => b.branch_id);
+      return r.data;
     },
     refetchInterval: 15000,
     retry: false,
   });
   const authorizedBranches = offlineMode
     ? (menu.data?.branches ?? [])
-    : (menu.data?.branches ?? []).filter((b) => scope.data?.includes(b.id));
+    : (menu.data?.branches ?? []).filter((b) =>
+        scope.data?.some((row) => row.branch_id === b.id),
+      );
   const branchId =
     register?.enrollment.branchId ??
     (selectedBranch
@@ -144,21 +144,41 @@ export function useCounterOrder(
   useEffect(() => {
     if (!selectedBranch && branchId) setSelectedBranch(branchId);
   }, [selectedBranch, branchId]);
-  const branchContext = inventoryAccess.data?.find((organization) =>
-    organization.branches.some((branch) => branch.id === branchId),
-  );
-  const branchOrganization = branchContext?.organization_id;
+  const branchOrganization = scope.data?.find(
+    (row) => row.branch_id === branchId,
+  )?.organization_id;
+  const branchSettings = useQuery({
+    queryKey: [
+      'counter-inventory',
+      'offline-currency',
+      userId,
+      branchOrganization,
+    ],
+    enabled: !!offline?.enabled && !!branchOrganization && !offlineMode,
+    queryFn: async () => {
+      const result = await supabase
+        .from('organization_settings')
+        .select('currency')
+        .eq('organization_id', branchOrganization!)
+        .single();
+      if (result.error) throw result.error;
+      return result.data.currency as string;
+    },
+    staleTime: 60000,
+  });
+  const currency = branchSettings.data;
   useEffect(() => {
     if (
       !userId ||
       !branchId ||
       !branchOrganization ||
       !menu.data ||
-      !inventoryAccess.isSuccess ||
+      !scope.isSuccess ||
       offlineMode
     )
       return;
     let current = true;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     void saveCounterCatalog(
       { employeeId: userId, branchId, organizationId: branchOrganization },
       { products: menu.data.products, categories: menu.data.categories },
@@ -175,23 +195,50 @@ export function useCounterOrder(
             offline.connection === 'online' &&
             !offline.register &&
             branchName &&
-            branchContext
-          )
-            void offline
-              .initializeAutomatically({
-                organizationId: branchOrganization,
-                branchId,
-                branchName,
-                currency: branchContext.currency,
-              })
-              .catch(() => {
-                if (current)
-                  setMessage(
-                    isArabic
-                      ? 'البيع بدون إنترنت غير متاح لهذا الجهاز.'
-                      : 'Offline selling is unavailable on this device.',
+            currency
+          ) {
+            const initialize = async (attempt = 0) => {
+              try {
+                await offline.initializeAutomatically({
+                  organizationId: branchOrganization,
+                  branchId,
+                  branchName,
+                  currency,
+                });
+                if (current) setMessage('');
+              } catch (error) {
+                if (!current) return;
+                const failure = error as {
+                  message?: string;
+                  status?: number;
+                  code?: string;
+                };
+                const reason =
+                  failure.code ||
+                  failure.message ||
+                  'OFFLINE_INITIALIZATION_FAILED';
+                setMessage(
+                  (isArabic
+                    ? 'تعذّر تجهيز البيع بدون إنترنت: '
+                    : 'Offline setup failed: ') + reason,
+                );
+                if (
+                  attempt < 4 &&
+                  (!failure.status ||
+                    failure.status === 429 ||
+                    failure.status >= 500) &&
+                  !/FORBIDDEN|INVALID_|EXPIRED|OFFLINE_BRANCH_DEVICE_IN_USE|OFFLINE_ALLOCATION_UNAVAILABLE/.test(
+                    reason,
+                  )
+                )
+                  retryTimer = setTimeout(
+                    () => void initialize(attempt + 1),
+                    2000 * 2 ** attempt,
                   );
-              });
+              }
+            };
+            void initialize();
+          }
         }
       },
       () => {
@@ -200,6 +247,7 @@ export function useCounterOrder(
     );
     return () => {
       current = false;
+      clearTimeout(retryTimer);
     };
   }, [
     userId,
@@ -207,7 +255,8 @@ export function useCounterOrder(
     branchOrganization,
     menu.data,
     menu.dataUpdatedAt,
-    inventoryAccess.isSuccess,
+    scope.isSuccess,
+    currency,
     offlineMode,
     offline?.connection,
   ]);

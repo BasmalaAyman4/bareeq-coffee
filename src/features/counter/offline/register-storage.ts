@@ -254,3 +254,49 @@ export function readOfflineSales(partition: OfflinePartition) {
     },
   );
 }
+
+export async function refreshSettledSnapshot(
+  enrollment: DeviceEnrollment,
+  signed: SignedCounterWorkspace,
+  key: JsonWebKey,
+) {
+  const manifest = await verifyCounterWorkspace(signed, key, enrollment);
+  if (!manifest.snapshotOnly || !navigator.onLine) return;
+  const partition = partitionFor(enrollment);
+  await counterStore<void>(
+    ['offline-queue', 'offline-workspaces', 'metadata'],
+    'readwrite',
+    (tx) => {
+      const queue = tx
+        .objectStore('offline-queue')
+        .index('partition')
+        .getAll(partition);
+      const storage = tx.objectStore('offline-workspaces');
+      queue.onsuccess = () => {
+        if (
+          !navigator.onLine ||
+          (queue.result as QueueEntry[]).some(
+            (row) => row.state !== 'synchronized',
+          )
+        )
+          return;
+        const workspace = storage.get(partition);
+        workspace.onsuccess = () => {
+          if (
+            !navigator.onLine ||
+            workspace.result?.leaseId !== manifest.leaseId
+          )
+            return;
+          storage.put(
+            { ...workspace.result, remaining: manifest.remaining },
+            partition,
+          );
+          tx.objectStore('metadata').put(
+            { enrollment, signed },
+            enrollmentKey(enrollment.employeeId),
+          );
+        };
+      };
+    },
+  );
+}
