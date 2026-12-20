@@ -112,6 +112,8 @@ export async function initializeRegister(
   trustedKey: JsonWebKey,
 ) {
   const manifest = await verifyCounterWorkspace(signed, trustedKey, enrollment);
+  if (!manifest.snapshotOnly)
+    throw new Error('OFFLINE_SNAPSHOT_UPGRADE_REQUIRED');
   const partition = partitionFor(enrollment);
   const options: OfflineWorkspace['options'] = {};
   for (const option of manifest.options) {
@@ -139,7 +141,7 @@ export async function initializeRegister(
     };
   }
   await counterStore<void>(
-    ['metadata', 'offline-workspaces', 'catalog'],
+    ['metadata', 'offline-workspaces', 'catalog', 'offline-queue'],
     'readwrite',
     (tx) => {
       const catalog = tx.objectStore('catalog').get(partition);
@@ -159,31 +161,37 @@ export async function initializeRegister(
         const workspace = tx.objectStore('offline-workspaces');
         const previous = workspace.get(partition);
         previous.onsuccess = () => {
-          // Reinitializing the same lease must never restore already-spent stock.
-          if (
-            previous.result &&
-            previous.result.leaseId !== enrollment.leaseId
-          ) {
-            tx.abort();
-            return;
-          }
-          if (!previous.result)
-            workspace.add(
+          // Keep the old enrollment until its pending sales have replayed.
+          const queue = tx
+            .objectStore('offline-queue')
+            .index('partition')
+            .getAll(partition);
+          queue.onsuccess = () => {
+            if (previous.result?.leaseId === enrollment.leaseId) return;
+            if (
+              (queue.result as QueueEntry[]).some(
+                (row) => row.state === 'pending',
+              )
+            )
+              return;
+            workspace.put(
               {
                 leaseId: enrollment.leaseId,
                 expiresAt: manifest.expiresAt,
                 options,
                 remaining: manifest.remaining,
+                ingredients: manifest.ingredients,
                 cart: [],
                 cartRevision: crypto.randomUUID(),
                 paymentMethods: ['cash'],
               } satisfies OfflineWorkspace,
               partition,
             );
-          tx.objectStore('metadata').put(
-            { enrollment, signed },
-            enrollmentKey(enrollment.employeeId),
-          );
+            tx.objectStore('metadata').put(
+              { enrollment, signed },
+              enrollmentKey(enrollment.employeeId),
+            );
+          };
         };
       };
     },
@@ -201,6 +209,7 @@ export async function restoreRegister(
     trustedKey,
     stored.enrollment,
   );
+  if (!manifest.snapshotOnly) return;
   const partition = partitionFor(stored.enrollment);
   return counterStore(
     ['offline-workspaces', 'catalog'],
@@ -276,7 +285,10 @@ export async function refreshSettledSnapshot(
         if (
           !navigator.onLine ||
           (queue.result as QueueEntry[]).some(
-            (row) => row.state !== 'synchronized',
+            (row) =>
+              row.state === 'pending' ||
+              (row.state === 'requires_attention' &&
+                row.issue === 'INSUFFICIENT_STOCK'),
           )
         )
           return;
@@ -288,7 +300,11 @@ export async function refreshSettledSnapshot(
           )
             return;
           storage.put(
-            { ...workspace.result, remaining: manifest.remaining },
+            {
+              ...workspace.result,
+              remaining: manifest.remaining,
+              ingredients: manifest.ingredients,
+            },
             partition,
           );
           tx.objectStore('metadata').put(

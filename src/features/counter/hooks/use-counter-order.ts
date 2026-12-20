@@ -21,6 +21,7 @@ import {
   restoreCart,
   type OfflineRegisterController,
 } from '../offline/use-offline-register';
+import { OfflineStockError } from '../offline/sale-journal';
 import type { OfflineReceiptSnapshot } from '../offline/offline-receipt';
 
 export function useCounterOrder(
@@ -69,15 +70,24 @@ export function useCounterOrder(
     : 'Initialize an authorized offline workspace on this device first.';
   const inventoryMode = () => offlineMode || !navigator.onLine;
   const offlineInventoryError = (error: unknown) =>
-    error instanceof Error && error.message === 'OFFLINE_INSUFFICIENT_STOCK'
-      ? isArabic
-        ? 'المخزون المخصص للبيع بدون إنترنت غير كافٍ.'
-        : 'Not enough stock in the offline allocation.'
-      : error instanceof Error && error.message === 'OFFLINE_OPTION_UNAVAILABLE'
+    error instanceof OfflineStockError
+      ? inventoryMessage(
+          { available: false, shortages: error.shortages },
+          language,
+        )
+      : error instanceof Error &&
+          ['INVALID_OFFLINE_CART', 'INVALID_OFFLINE_LINE'].includes(
+            error.message,
+          )
         ? isArabic
-          ? 'هذا الخيار غير متاح للبيع بدون إنترنت.'
-          : 'This option is not authorized for offline sales.'
-        : offlineAuthorizationIssue;
+          ? 'الطلب يدعم حتى ٥٠ صنفًا و٩٩ وحدة لكل صنف.'
+          : 'A cart supports up to 50 lines and 99 units per line.'
+        : error instanceof Error &&
+            error.message === 'OFFLINE_OPTION_UNAVAILABLE'
+          ? isArabic
+            ? 'هذا الخيار غير متاح للبيع بدون إنترنت.'
+            : 'This option is not authorized for offline sales.'
+          : offlineAuthorizationIssue;
   const [category, setCategory] = useState('all');
   const [search, setSearch] = useState('');
   const [lines, setLines] = useState<CounterLine[]>([]);
@@ -279,13 +289,13 @@ export function useCounterOrder(
     refetchInterval: 10000,
     retry: false,
   });
-  const offlineCheck = (candidate: CounterLine[]) => {
+  const offlineCartIssue = (candidate: CounterLine[]) => {
     try {
-      if (!register) return false;
+      if (!register) return offlineAuthorizationIssue;
       checkOfflineCart(register, candidate);
-      return true;
-    } catch {
-      return false;
+      return '';
+    } catch (error) {
+      return offlineInventoryError(error);
     }
   };
   const productAvailability = (product: Product) => {
@@ -321,10 +331,8 @@ export function useCounterOrder(
     offlineMode && !register
       ? offlineAuthorizationIssue
       : offlineMode
-        ? lines.length && !offlineCheck(lines)
-          ? isArabic
-            ? 'المخزون المخصص بدون إنترنت غير كافٍ.'
-            : 'Offline stock or product allowance is unavailable.'
+        ? lines.length
+          ? offlineCartIssue(lines)
           : ''
         : lines.length &&
             (cartInventory.isError || !cartInventory.data?.available)
@@ -336,7 +344,7 @@ export function useCounterOrder(
             )
           : '';
   const canPay = offlineMode
-    ? payment === 'cash' && offlineCheck(lines)
+    ? payment === 'cash' && lines.length > 0 && !offlineCartIssue(lines)
     : retryPending ||
       (!!cartInventory.data?.available &&
         !cartInventory.isError &&
@@ -466,10 +474,8 @@ export function useCounterOrder(
   const optionIssue = offlineMode
     ? !register
       ? offlineAuthorizationIssue
-      : selectedCandidate && !offlineCheck(selectedCandidate)
-        ? isArabic
-          ? 'الخيار أو الكمية غير متاحين بدون إنترنت.'
-          : 'This option or quantity is unavailable offline.'
+      : selectedCandidate
+        ? offlineCartIssue(selectedCandidate)
         : ''
     : selectedCandidate &&
         optionInventory.data &&
@@ -479,7 +485,7 @@ export function useCounterOrder(
         ? inventoryMessage({ available: false, shortages: [] }, language)
         : '';
   const canAddOption = offlineMode
-    ? !!selectedCandidate && offlineCheck(selectedCandidate)
+    ? !!selectedCandidate && !offlineCartIssue(selectedCandidate)
     : !!optionInventory.data?.available &&
       !optionInventory.isError &&
       !optionInventory.isPending;
@@ -592,6 +598,7 @@ export function useCounterOrder(
               ? 'راجع الطلب السابق عند عودة الاتصال.'
               : 'Reconnect to recover the previous online order before selling offline.',
           );
+        checkOfflineCart(register, lines);
         if (
           !window.confirm(
             isArabic
@@ -669,6 +676,10 @@ export function useCounterOrder(
       ) {
         pendingSubmission.current = null;
         if (uncertaintyKey) localStorage.removeItem(uncertaintyKey);
+      }
+      if (error instanceof OfflineStockError) {
+        setMessage(offlineInventoryError(error));
+        return;
       }
       const details = (
         error as {

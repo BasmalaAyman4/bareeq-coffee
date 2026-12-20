@@ -1,4 +1,5 @@
 import { openCounterDatabase } from './catalog-storage';
+import type { Shortage } from '../inventory-availability';
 
 export type OfflinePartition = [
   organizationId: string,
@@ -25,6 +26,7 @@ export type OfflineWorkspace = {
   >;
   // Exact integer millionths of the inventory base unit.
   remaining: Record<string, string>;
+  ingredients?: Record<string, Pick<Shortage, 'name' | 'name_ar' | 'unit'>>;
   cart: CartLine[];
   cartRevision: string;
 };
@@ -38,8 +40,21 @@ type SaleRequest = {
 };
 
 function micros(value: string): bigint {
-  if (!/^\d{1,24}$/.test(value)) throw new Error('INVALID_INVENTORY_SNAPSHOT');
+  if (!/^\d{1,26}$/.test(value)) throw new Error('INVALID_INVENTORY_SNAPSHOT');
   return BigInt(value);
+}
+
+export class OfflineStockError extends Error {
+  readonly shortages: Shortage[];
+
+  constructor(shortages: Shortage[]) {
+    super('OFFLINE_INSUFFICIENT_STOCK');
+    this.shortages = shortages;
+  }
+}
+
+function baseUnits(quantity: bigint) {
+  return `${quantity / 1000000n}.${String(quantity % 1000000n).padStart(6, '0')}`;
 }
 
 export function projectOfflineSale(
@@ -62,6 +77,9 @@ export function projectOfflineSale(
     throw new Error('OFFLINE_CART_CHANGED');
 
   const remaining = { ...workspace.remaining };
+  const required = new Map<string, bigint>();
+  const shortages: Shortage[] = [];
+  if (workspace.cart.length > 50) throw new Error('INVALID_OFFLINE_CART');
   let totalMinor = 0;
   const lines = workspace.cart.map(({ optionId, quantity }) => {
     const option =
@@ -75,17 +93,18 @@ export function projectOfflineSale(
     if (
       !Number.isSafeInteger(quantity) ||
       quantity < 1 ||
+      quantity > 99 ||
       !Number.isSafeInteger(option.priceMinor) ||
       option.priceMinor < 0
     )
       throw new Error('INVALID_OFFLINE_LINE');
     for (const [item, amount] of Object.entries(option.requirements)) {
       const requirement = micros(amount);
-      if (!requirement || !Object.hasOwn(remaining, item))
-        throw new Error('INVALID_INVENTORY_SNAPSHOT');
-      const after = micros(remaining[item]) - requirement * BigInt(quantity);
-      if (after < 0n) throw new Error('OFFLINE_INSUFFICIENT_STOCK');
-      remaining[item] = String(after);
+      if (!requirement) throw new Error('INVALID_INVENTORY_SNAPSHOT');
+      required.set(
+        item,
+        (required.get(item) ?? 0n) + requirement * BigInt(quantity),
+      );
     }
     totalMinor += option.priceMinor * quantity;
     if (!Number.isSafeInteger(totalMinor))
@@ -93,6 +112,24 @@ export function projectOfflineSale(
     return { optionId, quantity, ...option };
   });
 
+  for (const [item, quantity] of required) {
+    const available = micros(
+      Object.hasOwn(remaining, item) ? remaining[item] : '0',
+    );
+    if (available < quantity) {
+      shortages.push({
+        item_id: item,
+        name: item,
+        unit: '',
+        ...workspace.ingredients?.[item],
+        available: baseUnits(available),
+        required: baseUnits(quantity),
+      });
+    } else {
+      remaining[item] = String(available - quantity);
+    }
+  }
+  if (shortages.length) throw new OfflineStockError(shortages);
   return { remaining, lines, totalMinor };
 }
 

@@ -3291,6 +3291,30 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
           Number(allocated.reserved_quantity) <= 10,
       );
       await migration('20261220173000_offline_inventory_snapshots.sql');
+      await migration('20261220193000_offline_snapshot_refresh.sql');
+      const upgraded = await initialize(automaticDevice);
+      assert.equal(upgraded.snapshotOnly, true);
+      assert.notEqual(upgraded.leaseId, automatic.leaseId);
+      assert.equal(upgraded.ingredients[beans.id].unit, 'g');
+      await db.query(
+        "update private.offline_counter_leases set issued_at=now()-interval '9 hours', expires_at=now()-interval '1 hour' where id=$1",
+        [upgraded.leaseId],
+      );
+      const renewed = await initialize(automaticDevice);
+      assert.notEqual(renewed.leaseId, upgraded.leaseId);
+      assert.equal(
+        (await initialize(automaticDevice)).leaseId,
+        renewed.leaseId,
+      );
+      assert.equal(
+        (
+          await db.query(
+            'select closed_at from private.offline_counter_leases where id=$1',
+            [upgraded.leaseId],
+          )
+        ).rows[0].closed_at,
+        null,
+      );
       const one = await initialize(crypto.randomUUID());
       const two = await initialize(crypto.randomUUID());
       assert.notEqual(one.leaseId, two.leaseId);
@@ -3331,6 +3355,10 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
         ),
         reason: 'Concurrent online stock reduction',
       });
+      const refreshed = await initialize(one.installationId);
+      assert.equal(refreshed.leaseId, one.leaseId);
+      assert.equal(refreshed.remaining[beans.id], '1000000');
+      assert.deepEqual(refreshed.options, one.options);
       const attemptId = crypto.randomUUID();
       const soldAt = new Date().toISOString();
       const offlineReplay = () =>

@@ -177,6 +177,7 @@ test('offline projection aggregates recipe requirements and refuses incomplete o
       },
     },
     remaining: { coffee: '100000000' },
+    ingredients: { coffee: { name: 'Coffee Beans', unit: 'g' } },
     cart: [
       { optionId: 'latte', quantity: 2 },
       { optionId: 'espresso', quantity: 1 },
@@ -192,6 +193,16 @@ test('offline projection aggregates recipe requirements and refuses incomplete o
   assert.equal(result.totalMinor, 13000);
   assert.equal(result.remaining.coffee, '45000000');
   assert.equal(workspace.remaining.coffee, '100000000');
+  const next = projectOfflineSale(
+    {
+      ...workspace,
+      remaining: result.remaining,
+      cart: [{ optionId: 'latte', quantity: 2 }],
+    },
+    request,
+    999,
+  );
+  assert.equal(next.remaining.coffee, '8000000');
   assert.throws(
     () => projectOfflineSale(workspace, request, 1000),
     /LEASE_EXPIRED/,
@@ -203,7 +214,18 @@ test('offline projection aggregates recipe requirements and refuses incomplete o
         request,
         999,
       ),
-    /INSUFFICIENT_STOCK/,
+    {
+      message: 'OFFLINE_INSUFFICIENT_STOCK',
+      shortages: [
+        {
+          item_id: 'coffee',
+          name: 'Coffee Beans',
+          unit: 'g',
+          required: '55.000000',
+          available: '54.999999',
+        },
+      ],
+    },
   );
   assert.throws(
     () => projectOfflineSale({ ...workspace, options: {} }, request, 999),

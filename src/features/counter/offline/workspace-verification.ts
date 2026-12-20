@@ -14,6 +14,10 @@ export type VerifiedCounterWorkspace = CounterWorkspaceScope & {
   issuedAt: number;
   expiresAt: number;
   remaining: Record<string, string>;
+  ingredients?: Record<
+    string,
+    { name: string; name_ar?: string; unit: string }
+  >;
   options: {
     id: string;
     item: unknown;

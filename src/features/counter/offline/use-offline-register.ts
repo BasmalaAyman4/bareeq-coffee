@@ -154,7 +154,7 @@ async function writeOfflineCart(
   });
 }
 
-async function synchronize(employeeId: string) {
+async function synchronize(employeeId: string, refreshInventory: boolean) {
   const stored = await readEnrollment(employeeId);
   if (
     !stored ||
@@ -195,6 +195,7 @@ async function synchronize(employeeId: string) {
             issue?: string;
           }>('offline_sync', {
             ...gatewayArgs(device),
+            lease_id: sale.leaseId,
             transaction_id: sale.transactionId,
             selections: sale.lines.map((line) => ({
               option_id: line.optionId,
@@ -244,19 +245,36 @@ async function synchronize(employeeId: string) {
         if (next.state === 'synchronized') synchronized = true;
         if (next.state === 'pending') break;
       }
-      if (synchronized && navigator.onLine) {
+      if ((synchronized || refreshInventory) && navigator.onLine) {
         const key = localOfflineKey();
         const storedManifest =
           key &&
           (await verifyCounterWorkspace(stored.signed, key, device).catch(
             () => undefined,
           ));
-        if (key && storedManifest?.snapshotOnly) {
+        if (!key) return;
+        if (storedManifest?.snapshotOnly) {
           const signed = await api<SignedCounterWorkspace>(
             'offline_workspace',
             gatewayArgs(device),
           );
           await refreshSettledSnapshot(device, signed, key);
+        } else if (
+          !(await readOfflineSales(partition)).some(
+            ({ entry }) => entry.state === 'pending',
+          )
+        ) {
+          const signed = await api<SignedCounterWorkspace>(
+            'offline_initialize',
+            {
+              organization_id: device.organizationId,
+              branch_id: device.branchId,
+              installation_id: device.installationId,
+              device_secret: device.deviceSecret,
+            },
+          );
+          const { leaseId } = JSON.parse(signed.payload) as { leaseId: string };
+          await initializeRegister({ ...device, leaseId }, signed, key);
         }
       }
     },
@@ -323,13 +341,16 @@ export function useOfflineRegister(employeeId?: string) {
   useEffect(() => {
     if (!employeeId || !enabled || connection !== 'online') return;
     let running = false;
+    let refreshAfter = 0;
     let active = true;
     const replay = async () => {
       if (running || document.hidden) return;
       running = true;
       setSyncing(true);
       try {
-        await synchronize(employeeId);
+        const refreshInventory = Date.now() >= refreshAfter;
+        if (refreshInventory) refreshAfter = Date.now() + 30000;
+        await synchronize(employeeId, refreshInventory);
         if (active) await refresh();
       } catch {
         /* Preserve durable rows for the next attempt. */
@@ -388,6 +409,8 @@ export function useOfflineRegister(employeeId?: string) {
         await refresh();
         return;
       }
+      // Existing enrollments are replayed and upgraded under the sync lock.
+      if (previous) return;
       const identity = await counterStore<{
         installationId: string;
         deviceSecret: string;
@@ -403,7 +426,6 @@ export function useOfflineRegister(employeeId?: string) {
           const credential = store.get(credentialKey);
           credential.onsuccess = () => {
             const deviceSecret =
-              previous?.deviceSecret ??
               credential.result ??
               Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) =>
                 v.toString(16).padStart(2, '0'),
@@ -453,7 +475,7 @@ export function useOfflineRegister(employeeId?: string) {
         transactionId,
         payment: { method: 'cash', collected: true },
       });
-      void refresh().catch(() => {});
+      await refresh().catch(() => {});
       return {
         sale,
         branchName: scopedRegister.enrollment.branchName,
