@@ -372,13 +372,22 @@ export function useOfflineRegister(employeeId?: string) {
       currency: string;
     }) {
       const key = localOfflineKey();
+      if (!key || !employeeId || connection !== 'online') return;
+      const stored = await readEnrollment(employeeId);
+      const previous = stored?.enrollment;
       if (
-        !key ||
-        !employeeId ||
-        connection !== 'online' ||
-        (await readEnrollment(employeeId))
+        previous &&
+        (previous.organizationId !== scope.organizationId ||
+          previous.branchId !== scope.branchId)
       )
         return;
+      if (
+        previous &&
+        (await restoreRegister(employeeId, key).catch(() => undefined))
+      ) {
+        await refresh();
+        return;
+      }
       const identity = await counterStore<{
         installationId: string;
         deviceSecret: string;
@@ -394,6 +403,7 @@ export function useOfflineRegister(employeeId?: string) {
           const credential = store.get(credentialKey);
           credential.onsuccess = () => {
             const deviceSecret =
+              previous?.deviceSecret ??
               credential.result ??
               Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) =>
                 v.toString(16).padStart(2, '0'),

@@ -214,7 +214,7 @@ export function useCounterOrder(
                   code?: string;
                 };
                 const reason =
-                  failure.code ||
+                  (typeof failure.code === 'string' && failure.code) ||
                   failure.message ||
                   'OFFLINE_INITIALIZATION_FAILED';
                 setMessage(

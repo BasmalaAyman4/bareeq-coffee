@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire, builtinModules } from 'node:module';
+import { createPublicKey } from 'node:crypto';
 import esbuild from 'esbuild-wasm/lib/browser.js';
 import { pathToFileURL } from 'node:url';
 import { createBuildOutput } from './build-output.mjs';
@@ -17,6 +18,28 @@ const versionAssets = (html) =>
 try {
   process.loadEnvFile('.env.local');
 } catch {}
+const offlinePublicKey = process.env.BAREEQ_LOCAL_OFFLINE_PUBLIC_JWK || '';
+function validateOfflinePublicKey(value) {
+  if (!value) return '';
+  try {
+    const jwk = JSON.parse(value);
+    if (
+      jwk.kty !== 'EC' ||
+      jwk.crv !== 'P-256' ||
+      'd' in jwk ||
+      !/^[A-Za-z0-9_-]{43}$/.test(jwk.x ?? '') ||
+      !/^[A-Za-z0-9_-]{43}$/.test(jwk.y ?? '')
+    )
+      throw new Error();
+    const publicJwk = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
+    createPublicKey({ key: publicJwk, format: 'jwk' });
+    return JSON.stringify(publicJwk);
+  } catch {
+    throw new Error(
+      'BAREEQ_LOCAL_OFFLINE_PUBLIC_JWK must contain a public-only P-256 verification key.',
+    );
+  }
+}
 const publicConfig = {
   url:
     process.env.PUBLIC_SUPABASE_URL ||
@@ -25,7 +48,7 @@ const publicConfig = {
     process.env.PUBLIC_SUPABASE_KEY ||
     'sb_publishable_gclaFmqO5H4XwackSK6SNw_FgdUq-zK',
   vapid: process.env.PUBLIC_VAPID_KEY || '',
-  offlinePublicKey: process.env.BAREEQ_LOCAL_OFFLINE_PUBLIC_JWK || '',
+  offlinePublicKey: validateOfflinePublicKey(offlinePublicKey),
   offlineHostedOrigin: process.env.BAREEQ_OFFLINE_HOSTED_ORIGIN || '',
   offlineHostedApiOrigin: process.env.BAREEQ_OFFLINE_HOSTED_API_ORIGIN || '',
 };
