@@ -18,7 +18,9 @@ export function Dashboard({ roleHint = null }: { roleHint?: boolean | null }) {
 
   const controller = useDashboard(roleHint);
   const offline = useOfflineRegister(
-    roleHint === false ? (controller.userId ?? undefined) : undefined,
+    roleHint !== true && controller.identity.data?.role !== 'founder'
+      ? (controller.userId ?? undefined)
+      : undefined,
   );
   const {
     founder,
@@ -33,7 +35,8 @@ export function Dashboard({ roleHint = null }: { roleHint?: boolean | null }) {
     setView,
   } = controller;
   const offlineAccess =
-    roleHint === false &&
+    roleHint !== true &&
+    !founder &&
     session &&
     offline.disconnected &&
     !!offline.register &&

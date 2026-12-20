@@ -115,13 +115,15 @@ test('cashier service worker precaches the versioned shell and leaves API reques
   });
   await task;
   assert.ok(fixtures.has(scope + 'app.js?v=test-build'));
-  handlers.get('fetch')({
-    request: { method: 'GET', mode: 'navigate', url: scope + 'cashier/' },
-    respondWith: (promise) => {
-      task = promise;
-    },
-  });
-  assert.equal(await (await task).text(), scope + 'cashier/index.html');
+  for (const route of ['cashier', 'dashboard']) {
+    handlers.get('fetch')({
+      request: { method: 'GET', mode: 'navigate', url: scope + route + '/' },
+      respondWith: (promise) => {
+        task = promise;
+      },
+    });
+    assert.equal(await (await task).text(), scope + route + '/index.html');
+  }
   for (const request of [
     { method: 'POST', url: scope + 'cashier/' },
     { method: 'GET', url: scope + 'rest/v1/orders' },

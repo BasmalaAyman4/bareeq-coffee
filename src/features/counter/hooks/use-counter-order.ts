@@ -292,7 +292,7 @@ export function useCounterOrder(
   const offlineCartIssue = (candidate: CounterLine[]) => {
     try {
       if (!register) return offlineAuthorizationIssue;
-      checkOfflineCart(register, candidate);
+      checkOfflineCart(register, candidate, payment);
       return '';
     } catch (error) {
       return offlineInventoryError(error);
@@ -304,7 +304,7 @@ export function useCounterOrder(
     if (register) {
       const available = register.manifest.options.some(
         (option) =>
-          option.paymentMethod === 'cash' &&
+          option.paymentMethod === payment &&
           (option.item as { product_id: string }).product_id === product.id,
       );
       return {
@@ -344,7 +344,7 @@ export function useCounterOrder(
             )
           : '';
   const canPay = offlineMode
-    ? payment === 'cash' && lines.length > 0 && !offlineCartIssue(lines)
+    ? lines.length > 0 && !offlineCartIssue(lines)
     : retryPending ||
       (!!cartInventory.data?.available &&
         !cartInventory.isError &&
@@ -412,7 +412,7 @@ export function useCounterOrder(
     if (register && offline) {
       adding.current = true;
       void offline
-        .saveCart(updated)
+        .saveCart(updated, payment)
         .then(
           () => setLines(updated),
           () => {
@@ -512,7 +512,7 @@ export function useCounterOrder(
       );
       if (inventoryMode()) {
         if (!register) throw new Error('OFFLINE_WORKSPACE_NOT_INITIALIZED');
-        await offline!.saveCart(candidate);
+        await offline!.saveCart(candidate, payment);
         setLines(candidate);
         setMessage('');
         return true;
@@ -559,14 +559,15 @@ export function useCounterOrder(
     }
     setSelected(product);
   };
-  const createOrder = async () => {
+  const createOrder = async (confirmedOffline = false) => {
     if (
       !lines.length ||
       !branchId ||
       busy ||
       adding.current ||
       submitting.current ||
-      !canPay
+      !canPay ||
+      inventoryMode() !== confirmedOffline
     )
       return;
     submitting.current = true;
@@ -598,16 +599,12 @@ export function useCounterOrder(
               ? 'راجع الطلب السابق عند عودة الاتصال.'
               : 'Reconnect to recover the previous online order before selling offline.',
           );
-        checkOfflineCart(register, lines);
-        if (
-          !window.confirm(
-            isArabic
-              ? 'هل استلمت المبلغ نقدًا؟'
-              : 'Confirm that you received the cash payment.',
-          )
-        )
-          return;
-        const snapshot = await offline!.sell(lines, crypto.randomUUID());
+        checkOfflineCart(register, lines, payment);
+        const snapshot = await offline!.sell(
+          lines,
+          payment,
+          crypto.randomUUID(),
+        );
         setLines([]);
         setReceiptOrderId(null);
         setOfflineSnapshot(snapshot);
@@ -806,9 +803,11 @@ export function useCounterOrder(
     modifierIds,
     setModifierIds,
     payment,
+    canRecordVisa:
+      !offlineMode || !!register?.workspace.paymentMethods.includes('card'),
     setPayment: (value: 'cash' | 'card') => {
       if (
-        (!offlineMode || value === 'cash') &&
+        (!offlineMode || register?.workspace.paymentMethods.includes(value)) &&
         !pendingSubmission.current &&
         !submitting.current
       )

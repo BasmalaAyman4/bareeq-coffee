@@ -14,38 +14,37 @@ export function CounterCart({
   lines,
   payment,
   setPayment,
-  offlineMode,
+  canRecordVisa,
   busy,
   message,
   branchId,
   total,
   setQuantity,
-  createOrder,
   canPay,
   cartIssue,
   retryPending,
   validatingQuantity,
   lastOrderId,
   openLastReceipt,
+  onPay,
 }: Pick<
   Controller,
   | 'lines'
   | 'payment'
-  | 'offlineMode'
+  | 'canRecordVisa'
   | 'setPayment'
   | 'busy'
   | 'message'
   | 'branchId'
   | 'total'
   | 'setQuantity'
-  | 'createOrder'
   | 'canPay'
   | 'cartIssue'
   | 'retryPending'
   | 'validatingQuantity'
   | 'lastOrderId'
   | 'openLastReceipt'
->) {
+> & { onPay: () => void }) {
   const tr = useCopy();
   const money = useMoney();
   const locked = busy || retryPending || validatingQuantity;
@@ -141,7 +140,7 @@ export function CounterCart({
             tone={payment === 'card' ? 'primary' : 'secondary'}
             className="!rounded-xl"
             onClick={() => setPayment('card')}
-            disabled={locked || offlineMode}
+            disabled={locked || !canRecordVisa}
           >
             {t('visa')}
           </UIButton>
@@ -156,7 +155,7 @@ export function CounterCart({
           className="mt-2 w-full !rounded-xl"
           disabled={!lines.length || !branchId || !canPay || validatingQuantity}
           loading={busy}
-          onClick={createOrder}
+          onClick={onPay}
         >
           {retryPending ? (
             isArabic ? (

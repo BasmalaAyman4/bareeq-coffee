@@ -118,7 +118,7 @@ export async function initializeRegister(
   const options: OfflineWorkspace['options'] = {};
   for (const option of manifest.options) {
     if (
-      option.paymentMethod !== 'cash' ||
+      (option.paymentMethod !== 'cash' && option.paymentMethod !== 'card') ||
       !Number.isSafeInteger(option.priceMinor) ||
       option.priceMinor < 0
     )
@@ -183,7 +183,13 @@ export async function initializeRegister(
                 ingredients: manifest.ingredients,
                 cart: [],
                 cartRevision: crypto.randomUUID(),
-                paymentMethods: ['cash'],
+                paymentMethods: manifest.options
+                  .filter((option) => Object.hasOwn(options, option.id))
+                  .map((option) => option.paymentMethod)
+                  .filter(
+                    (method, index, methods) =>
+                      methods.indexOf(method) === index,
+                  ),
               } satisfies OfflineWorkspace,
               partition,
             );

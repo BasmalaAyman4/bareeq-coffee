@@ -30,7 +30,13 @@ const gatewayArgs = (device: DeviceEnrollment) => ({
 
 const sameOptions = (a: string[], b: string[]) =>
   [...a].sort().join(',') === [...b].sort().join(',');
-export function optionFor(register: OfflineRegister, line: CounterLine) {
+type Tender = OfflineRegister['workspace']['paymentMethods'][number];
+
+export function optionFor(
+  register: OfflineRegister,
+  line: CounterLine,
+  method: Tender,
+) {
   return register.manifest.options.find((option) => {
     const item = option.item as {
       product_id: string;
@@ -38,7 +44,7 @@ export function optionFor(register: OfflineRegister, line: CounterLine) {
       modifier_ids?: string[];
     };
     return (
-      option.paymentMethod === 'cash' &&
+      option.paymentMethod === method &&
       item.product_id === line.product.id &&
       (item.variant_id ?? null) === line.variantId &&
       sameOptions(item.modifier_ids ?? [], line.modifierIds) &&
@@ -74,9 +80,13 @@ export function restoreCart(register: OfflineRegister): CounterLine[] {
   });
 }
 
-function cartOptions(register: OfflineRegister, lines: CounterLine[]) {
+function cartOptions(
+  register: OfflineRegister,
+  lines: CounterLine[],
+  method: Tender,
+) {
   return lines.map((line) => {
-    const option = optionFor(register, line);
+    const option = optionFor(register, line, method);
     if (!option) throw new Error('OFFLINE_OPTION_UNAVAILABLE');
     return { optionId: option.id, quantity: line.quantity };
   });
@@ -85,10 +95,11 @@ function cartOptions(register: OfflineRegister, lines: CounterLine[]) {
 export function checkOfflineCart(
   register: OfflineRegister,
   lines: CounterLine[],
+  method: Tender,
 ) {
   const workspace = {
     ...register.workspace,
-    cart: cartOptions(register, lines),
+    cart: cartOptions(register, lines, method),
   };
   return projectOfflineSale(
     workspace,
@@ -97,7 +108,7 @@ export function checkOfflineCart(
       leaseId: workspace.leaseId,
       cartRevision: workspace.cartRevision,
       transactionId: 'preview',
-      payment: { method: 'cash', collected: true },
+      payment: { method, collected: true },
     },
     Date.now(),
   );
@@ -106,8 +117,9 @@ export function checkOfflineCart(
 async function writeOfflineCart(
   register: OfflineRegister,
   lines: CounterLine[],
+  method: Tender,
 ) {
-  const cart = cartOptions(register, lines);
+  const cart = cartOptions(register, lines, method);
   let validationError: unknown;
   return counterStore<string>(
     ['offline-workspaces'],
@@ -136,7 +148,7 @@ async function writeOfflineCart(
                 leaseId: state.leaseId,
                 cartRevision,
                 transactionId: 'preview',
-                payment: { method: 'cash', collected: true },
+                payment: { method, collected: true },
               },
               Date.now(),
             );
@@ -259,7 +271,11 @@ async function synchronize(employeeId: string, refreshInventory: boolean) {
             gatewayArgs(device),
           );
           await refreshSettledSnapshot(device, signed, key);
-        } else if (
+        }
+        if (
+          !storedManifest?.options.some(
+            (option) => option.paymentMethod === 'card',
+          ) &&
           !(await readOfflineSales(partition)).some(
             ({ entry }) => entry.state === 'pending',
           )
@@ -382,9 +398,9 @@ export function useOfflineRegister(employeeId?: string) {
       ? rows.filter((row) => row.entry.state === 'requires_attention').length
       : 0,
     receipts: scopedRegister ? rows : [],
-    saveCart: (lines: CounterLine[]) =>
+    saveCart: (lines: CounterLine[], method: Tender) =>
       scopedRegister
-        ? writeOfflineCart(scopedRegister, lines)
+        ? writeOfflineCart(scopedRegister, lines, method)
         : Promise.reject(new Error('OFFLINE_WORKSPACE_NOT_INITIALIZED')),
     async initializeAutomatically(scope: {
       organizationId: string;
@@ -463,17 +479,22 @@ export function useOfflineRegister(employeeId?: string) {
     },
     async sell(
       lines: CounterLine[],
+      method: Tender,
       transactionId: string,
     ): Promise<OfflineReceiptSnapshot> {
       if (!scopedRegister || !disconnected)
         throw new Error('OFFLINE_WORKSPACE_NOT_INITIALIZED');
-      const cartRevision = await writeOfflineCart(scopedRegister, lines);
+      const cartRevision = await writeOfflineCart(
+        scopedRegister,
+        lines,
+        method,
+      );
       const sale = await commitOfflineSale({
         partition: scopedRegister.partition,
         leaseId: scopedRegister.manifest.leaseId,
         cartRevision,
         transactionId,
-        payment: { method: 'cash', collected: true },
+        payment: { method, collected: true },
       });
       await refresh().catch(() => {});
       return {

@@ -14,6 +14,7 @@ type Conflict = {
   branch: string;
   occurredAt: string;
   collectedMinor: number;
+  paymentMethod: 'cash' | 'card';
   issue: string;
   items: { id: string; name: string | null; quantity: number }[];
   ingredients: {
@@ -75,7 +76,7 @@ export function OfflineOrderConflicts() {
       <p className="text-sm">
         {label(
           'النقد المحصل بانتظار التسوية',
-          'Collected cash awaiting reconciliation',
+          'Collected payments awaiting reconciliation',
         )}{' '}
         <strong>
           {money(
@@ -112,6 +113,14 @@ export function OfflineOrderConflicts() {
             key: 'branch',
             header: label('الفرع', 'Branch'),
             cell: (row) => row.branch,
+          },
+          {
+            key: 'payment',
+            header: label('طريقة الدفع', 'Payment method'),
+            cell: (row) =>
+              row.paymentMethod === 'card'
+                ? label('فيزا', 'Visa')
+                : label('نقدًا', 'Cash'),
           },
           {
             key: 'time',

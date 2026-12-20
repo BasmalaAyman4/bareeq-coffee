@@ -5,7 +5,7 @@ self.addEventListener('install', (event) => {
       if (!cashierBuild.startsWith('__')) {
         const cache = await caches.open(cashierCache);
         await cache.addAll(
-          [cashierDocument, ...cashierAssets].map(
+          [...staffDocuments, ...cashierAssets].map(
             (url) => new Request(url, { cache: 'reload', credentials: 'omit' }),
           ),
         );
@@ -18,12 +18,16 @@ const cashierBuild = '__CASHIER_SHELL_VERSION__';
 const cashierScope = self.registration.scope;
 const cashierCachePrefix = 'bareeq-cashier-shell:' + cashierScope + ':';
 const cashierCache = cashierCachePrefix + cashierBuild;
-const cashierDocument = new URL('cashier/index.html', cashierScope).href;
-const cashierPaths = new Set(
-  ['cashier', 'cashier/', 'cashier/index.html'].map(
-    (path) => new URL(path, cashierScope).pathname,
-  ),
+const staffDocuments = ['cashier/index.html', 'dashboard/index.html'].map(
+  (path) => new URL(path, cashierScope).href,
 );
+const staffPaths = new Map();
+for (const document of staffDocuments) {
+  const path = new URL(document).pathname;
+  const directory = path.slice(0, -'index.html'.length);
+  for (const alias of [path, directory, directory.slice(0, -1)])
+    staffPaths.set(alias, document);
+}
 const cashierAssets = ['app.js', 'style.css', 'tailwind.css'].map(
   (name) => new URL(name + '?v=' + cashierBuild, cashierScope).href,
 );
@@ -32,12 +36,13 @@ self.addEventListener('fetch', (event) => {
   if (cashierBuild.startsWith('__') || event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
-  if (event.request.mode === 'navigate' && cashierPaths.has(url.pathname)) {
+  if (event.request.mode === 'navigate' && staffPaths.has(url.pathname)) {
     event.respondWith(
       fetch(event.request).catch(
         async () =>
-          (await (await caches.open(cashierCache)).match(cashierDocument)) ||
-          Response.error(),
+          (await (
+            await caches.open(cashierCache)
+          ).match(staffPaths.get(url.pathname))) || Response.error(),
       ),
     );
   } else if (cashierAssets.includes(url.href)) {

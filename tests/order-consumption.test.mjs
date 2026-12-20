@@ -3315,7 +3315,10 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
         ).rows[0].closed_at,
         null,
       );
-      const one = await initialize(crypto.randomUUID());
+      await migration('20261220183000_offline_conflict_reconciliation.sql');
+      await migration('20261220200000_offline_card_tender.sql');
+      const one = await initialize(automaticDevice);
+      assert.notEqual(one.leaseId, renewed.leaseId);
       const two = await initialize(crypto.randomUUID());
       assert.notEqual(one.leaseId, two.leaseId);
       assert.deepEqual(one.remaining, two.remaining);
@@ -3339,7 +3342,9 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
       ).rows[0].reserved_quantity;
       assert.equal(afterSnapshot, allocated.reserved_quantity);
       const option = one.options.find(
-        (option) => option.item.product_id === 'offline-extra',
+        (option) =>
+          option.item.product_id === 'offline-extra' &&
+          option.paymentMethod === 'card',
       );
       assert.ok(option);
       const readOrders = () =>
@@ -3361,14 +3366,14 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
       assert.deepEqual(refreshed.options, one.options);
       const attemptId = crypto.randomUUID();
       const soldAt = new Date().toISOString();
-      const offlineReplay = () =>
+      const offlineReplay = (transactionId = attemptId, optionId = option.id) =>
         asRole('service_role', null, () =>
           rpc('bareeq_offline_sync', [
             one.leaseId,
             one.installationId,
             'a'.repeat(64),
-            attemptId,
-            JSON.stringify([{ option_id: option.id, quantity: 1 }]),
+            transactionId,
+            JSON.stringify([{ option_id: optionId, quantity: 1 }]),
             option.priceMinor,
             soldAt,
             ids.cashier,
@@ -3389,7 +3394,6 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
         )
       ).rows[0];
       assert.equal(Number(retained.collected_minor), Number(option.priceMinor));
-      await migration('20261220183000_offline_conflict_reconciliation.sql');
       const conflicts = (user) =>
         asRole('authenticated', user, () =>
           rpc('bareeq_offline_conflicts', []),
@@ -3405,6 +3409,7 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
       assert.ok(
         review?.ingredients.some((ingredient) => ingredient.shortage > 0),
       );
+      assert.equal(review.paymentMethod, 'card');
       assert.equal(review.collectedMinor, Number(option.priceMinor));
       await assert.rejects(resolve(ids.cashier), /FORBIDDEN/);
       await assert.rejects(resolve(ids.owner), /INSUFFICIENT_STOCK/);
@@ -3423,7 +3428,7 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
         ),
       );
       const payment = await db.query(
-        'select amount_minor, verified_at from public.payments where order_id=$1',
+        'select amount_minor, verified_at, method from public.payments where order_id=$1',
         [resolved.order_id],
       );
       assert.equal(payment.rows.length, 1);
@@ -3431,12 +3436,36 @@ test('real order RPCs consume saved recipes atomically and exactly once', async 
         Number(payment.rows[0].amount_minor),
         Number(option.priceMinor),
       );
+      assert.equal(payment.rows[0].method, 'card');
       assert.equal(new Date(payment.rows[0].verified_at).toISOString(), soldAt);
       const movementCount = await db.query(
         'select count(*) n from public.stock_movements where order_id=$1 and item_id=$2',
         [resolved.order_id, beans.id],
       );
       assert.equal(movementCount.rows[0].n, 1);
+      const nextSaleId = crypto.randomUUID();
+      const nextSale = await offlineReplay(nextSaleId);
+      assert.equal(nextSale.status, 'synchronized');
+      assert.deepEqual(await offlineReplay(nextSaleId), nextSale);
+      const cashOption = one.options.find(
+        (candidate) =>
+          candidate.item.product_id === option.item.product_id &&
+          candidate.paymentMethod === 'cash',
+      );
+      assert.ok(cashOption);
+      await assert.rejects(
+        offlineReplay(nextSaleId, cashOption.id),
+        /OFFLINE_IDEMPOTENCY_CONFLICT/,
+      );
+      assert.deepEqual(
+        (
+          await db.query(
+            'select method from public.payments where order_id=$1',
+            [nextSale.order_id],
+          )
+        ).rows,
+        [{ method: 'card' }],
+      );
     },
   );
 });

@@ -6,8 +6,10 @@ import { CounterCart } from '@/features/counter/components/counter-cart';
 import { CounterMenu } from '@/features/counter/components/counter-menu';
 import { CounterProductOptions } from '@/features/counter/components/counter-product-options';
 import { useCounterOrder } from '@/features/counter/hooks/use-counter-order';
+import { useMoney } from '@/i18n/use-money';
 import { useI18n } from '@/i18n/i18n-provider';
 import { CounterReceipt } from './components/counter-receipt';
+import type { CounterLine } from './model';
 export function CounterOrder({
   userId,
   offline,
@@ -16,8 +18,14 @@ export function CounterOrder({
   offline?: OfflineRegisterController;
 }) {
   const { isArabic } = useI18n();
+  const money = useMoney();
   const controller = useCounterOrder(userId, offline);
   const [details, setDetails] = useState(false);
+  const [confirmation, setConfirmation] = useState<{
+    lines: CounterLine[];
+    payment: 'cash' | 'card';
+    total: number;
+  }>();
   const label = (ar: string, en: string) => (isArabic ? ar : en);
   return (
     <section className="grid min-w-0 gap-3 md:h-[max(24rem,calc(100dvh-10rem))] md:grid-cols-[minmax(0,1fr)_clamp(17rem,26vw,23rem)]">
@@ -114,7 +122,74 @@ export function CounterOrder({
       )}
       <CounterMenu {...controller} />
 
-      <CounterCart {...controller} />
+      <CounterCart
+        {...controller}
+        onPay={() => {
+          if (controller.offlineMode)
+            setConfirmation({
+              lines: controller.lines,
+              payment: controller.payment,
+              total: controller.total,
+            });
+          else void controller.createOrder();
+        }}
+      />
+      <Dialog
+        open={!!confirmation}
+        size="md"
+        direction={isArabic ? 'rtl' : 'ltr'}
+        title={label('تأكيد الدفع', 'Confirm payment')}
+        onClose={() => setConfirmation(undefined)}
+        footer={
+          <>
+            <UIButton
+              tone="secondary"
+              onClick={() => setConfirmation(undefined)}
+            >
+              {label('إلغاء', 'Cancel')}
+            </UIButton>
+            <UIButton
+              disabled={
+                !controller.canPay ||
+                !controller.offlineMode ||
+                controller.busy ||
+                confirmation?.lines !== controller.lines ||
+                confirmation?.payment !== controller.payment
+              }
+              onClick={() => {
+                setConfirmation(undefined);
+                void controller.createOrder(true);
+              }}
+            >
+              {label(
+                'تأكيد الدفع وحفظ الطلب',
+                'Confirm payment and save order',
+              )}
+            </UIButton>
+          </>
+        }
+      >
+        <p>
+          {confirmation?.payment === 'card'
+            ? label(
+                'أكّد أن جهاز الدفع وافق على عملية فيزا.',
+                'Confirm that the card terminal approved the Visa payment.',
+              )
+            : label(
+                'أكّد أنك استلمت المبلغ نقدًا.',
+                'Confirm that you received the cash payment.',
+              )}
+        </p>
+        {confirmation && <strong>{money(confirmation.total)}</strong>}
+        {!controller.offlineMode && (
+          <p role="status">
+            {label(
+              'عاد الاتصال. أغلق النافذة وأعد فتح الدفع.',
+              'Connection restored. Close this dialog and reopen checkout.',
+            )}
+          </p>
+        )}
+      </Dialog>
 
       <CounterProductOptions {...controller} />
       <CounterReceipt
