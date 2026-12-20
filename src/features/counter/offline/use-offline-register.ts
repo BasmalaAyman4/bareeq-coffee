@@ -331,14 +331,14 @@ export function useOfflineRegister(employeeId?: string) {
   useEffect(() => {
     setRegister(undefined);
     setRows([]);
-    if (!enabled || !employeeId) return;
+    if (!employeeId) return;
     let active = true;
     const load = () => {
       void refresh().catch(() => {
         if (active) setRegister(undefined);
       });
     };
-    load();
+    if (enabled) load();
     const stop = watchCounterConnection({
       onStatus: setConnection,
       probe: async (signal) => {

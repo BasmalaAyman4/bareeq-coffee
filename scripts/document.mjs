@@ -16,9 +16,40 @@ function escapeHtml(value) {
 const introScript =
   "document.documentElement.setAttribute('data-intro-pending', '');";
 
+function redirectStaffEntry(base, from404) {
+  const path = location.pathname
+    .replace(/\/index\.html$/, '')
+    .replace(/\/$/, '');
+  const relative = path.startsWith(base + '/') ? path.slice(base.length) : path;
+  const hashRoute = location.hash.match(
+    /^#\/(cashier|founder|dashboard)\/?(\?[^#]*)?(#.*)?$/,
+  );
+  if (hashRoute || /^\/(cashier|founder)$/.test(relative)) {
+    const query = hashRoute?.[2] || location.search;
+    const hash = hashRoute ? hashRoute[3] || '' : location.hash;
+    location.replace(base + '/dashboard/' + query + hash);
+  } else if (
+    from404 &&
+    relative === '/dashboard' &&
+    !location.pathname.endsWith('/index.html')
+  ) {
+    location.replace(
+      base + '/dashboard/index.html' + location.search + location.hash,
+    );
+  }
+}
+
+export function staffRedirectScript(base, from404 = false) {
+  return `<script>(${redirectStaffEntry.toString()})(${JSON.stringify(base)},${from404});</script>`;
+}
+
+export function createStaffRedirect(base) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Staff dashboard | Bareeq</title>${staffRedirectScript(base)}</head><body><a href="${base}/dashboard/">Open staff dashboard</a></body></html>`;
+}
+
 export function createDocument(title, content, route) {
   const tracking = route === '/track-order';
-  const staff = ['/founder', '/cashier', '/dashboard'].includes(route);
+  const staff = route === '/dashboard';
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -30,7 +61,7 @@ export function createDocument(title, content, route) {
     <link rel="manifest" href="/${staff ? 'manifest' : 'order-tracking'}.webmanifest">
     <link rel="apple-touch-icon" href="/assets/bareeq-logo.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-title" content="${staff ? 'Bareeq Founder' : 'Bareeq'}">
+    <meta name="apple-mobile-web-app-title" content="${staff ? 'Bareeq Staff' : 'Bareeq'}">
     ${tracking || route === '/404' ? '<meta name="referrer" content="no-referrer">' : ''}
     ${tracking ? '<meta name="robots" content="noindex, nofollow">' : ''}
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">

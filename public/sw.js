@@ -5,7 +5,7 @@ self.addEventListener('install', (event) => {
       if (!cashierBuild.startsWith('__')) {
         const cache = await caches.open(cashierCache);
         await cache.addAll(
-          [...staffDocuments, ...cashierAssets].map(
+          [dashboardDocument, ...cashierAssets].map(
             (url) => new Request(url, { cache: 'reload', credentials: 'omit' }),
           ),
         );
@@ -18,15 +18,19 @@ const cashierBuild = '__CASHIER_SHELL_VERSION__';
 const cashierScope = self.registration.scope;
 const cashierCachePrefix = 'bareeq-cashier-shell:' + cashierScope + ':';
 const cashierCache = cashierCachePrefix + cashierBuild;
-const staffDocuments = ['cashier/index.html', 'dashboard/index.html'].map(
-  (path) => new URL(path, cashierScope).href,
-);
-const staffPaths = new Map();
-for (const document of staffDocuments) {
-  const path = new URL(document).pathname;
-  const directory = path.slice(0, -'index.html'.length);
-  for (const alias of [path, directory, directory.slice(0, -1)])
-    staffPaths.set(alias, document);
+const dashboardDocument = new URL('dashboard/index.html', cashierScope).href;
+const dashboardUrl = new URL('dashboard/', cashierScope);
+const dashboardPaths = new Set([
+  dashboardUrl.pathname,
+  dashboardUrl.pathname.slice(0, -1),
+  new URL(dashboardDocument).pathname,
+]);
+function isLegacyStaffPath(pathname) {
+  const base = new URL(cashierScope).pathname;
+  return (
+    pathname.startsWith(base) &&
+    /^(cashier|founder)(?:\/index\.html|\/)?$/.test(pathname.slice(base.length))
+  );
 }
 const cashierAssets = ['app.js', 'style.css', 'tailwind.css'].map(
   (name) => new URL(name + '?v=' + cashierBuild, cashierScope).href,
@@ -36,13 +40,17 @@ self.addEventListener('fetch', (event) => {
   if (cashierBuild.startsWith('__') || event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
-  if (event.request.mode === 'navigate' && staffPaths.has(url.pathname)) {
+  if (event.request.mode === 'navigate' && isLegacyStaffPath(url.pathname)) {
+    event.respondWith(Response.redirect(dashboardUrl.href + url.search, 302));
+  } else if (
+    event.request.mode === 'navigate' &&
+    dashboardPaths.has(url.pathname)
+  ) {
     event.respondWith(
       fetch(event.request).catch(
         async () =>
-          (await (
-            await caches.open(cashierCache)
-          ).match(staffPaths.get(url.pathname))) || Response.error(),
+          (await (await caches.open(cashierCache)).match(dashboardDocument)) ||
+          Response.error(),
       ),
     );
   } else if (cashierAssets.includes(url.href)) {
@@ -58,13 +66,15 @@ self.addEventListener('activate', (event) =>
   event.waitUntil(self.clients.claim()),
 );
 // Do not cache private dashboard responses or order submissions.
-function orderUrl(path = '/founder') {
+function orderUrl(path = '/dashboard/') {
   const scope = new URL(self.registration.scope);
   const target = new URL(path, scope.origin);
   if (target.origin !== scope.origin) return scope.href;
   if (!target.pathname.startsWith(scope.pathname)) {
     target.pathname = scope.pathname + target.pathname.replace(/^\//, '');
   }
+  if (isLegacyStaffPath(target.pathname))
+    target.pathname = dashboardUrl.pathname;
   return target.href;
 }
 self.addEventListener('push', (event) => {

@@ -7,6 +7,7 @@ import { NoticeBanner } from '@/components/ui/feedback';
 import { BrandAvatar, BrandWordmark } from '@/components/brand';
 import { supabase } from '@/lib/supabase';
 import Link from '@/router';
+import type { BackendConnection } from '@/features/counter/offline/connectivity';
 import { CounterConnection } from '@/features/counter/offline/counter-connection';
 
 export function DashboardHeader({
@@ -20,7 +21,11 @@ export function DashboardHeader({
   permittedOrders,
   setView,
   openMobile,
-}: DashboardController & { openMobile?: () => void }) {
+  counterConnection,
+}: DashboardController & {
+  openMobile?: () => void;
+  counterConnection: BackendConnection;
+}) {
   const tr = useCopy();
   const { t, isArabic } = useI18n();
   const label = (ar: string, en: string) => (isArabic ? ar : en);
@@ -33,7 +38,7 @@ export function DashboardHeader({
             <img src="/assets/bareeq-logo.png" alt={tr('Bareeq')} />
           </Link>
           <div className="dashboard-topbar-actions">
-            <CounterConnection isArabic={isArabic} />
+            <CounterConnection isArabic={isArabic} status={counterConnection} />
             <LanguageToggle />
             <UIButton
               tone="secondary"

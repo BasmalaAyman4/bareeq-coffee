@@ -14,7 +14,7 @@ import {
 import { api } from '@/services/api';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-export function useDashboard(roleHint: boolean | null = null) {
+export function useDashboard() {
   const money = useMoney();
   const { language, isArabic } = useI18n();
   const client = useQueryClient();
@@ -23,18 +23,23 @@ export function useDashboard(roleHint: boolean | null = null) {
     [showPassword, setShowPassword] = useState(false),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
-    [view, setView] = useState(roleHint === false ? 'counter' : 'overview'),
+    [requestedView, setView] = useState<string>(),
     [search, setSearch] = useState(''),
     [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState<any>(null),
     [receipt, setReceipt] = useState('');
   const actionLock = useRef(false);
   const { userId, session, identity, allowed, loading } = useStaffSession(
-    roleHint,
     setSelected,
     setReceipt,
   );
-  const founder = roleHint ?? identity.data?.role === 'founder';
+  const founder = identity.data?.role === 'founder';
+  const defaultView = founder ? 'overview' : 'counter';
+  const view =
+    requestedView &&
+    (founder || ['counter', 'orders', 'active-orders'].includes(requestedView))
+      ? requestedView
+      : defaultView;
   const { orders, connection } = useOrders(!!allowed, identity.data?.user);
   const {
     alert,
@@ -66,7 +71,7 @@ export function useDashboard(roleHint: boolean | null = null) {
             : 'overview'
           : 'counter',
     );
-  }, [founder]);
+  }, [founder, userId]);
   useEffect(() => {
     if (selected && orders.data)
       setSelected(orders.data.find((o) => o.id === selected.id) ?? null);

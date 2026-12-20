@@ -1,4 +1,8 @@
-import { createDocument } from './document.mjs';
+import {
+  createDocument,
+  createStaffRedirect,
+  staffRedirectScript,
+} from './document.mjs';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -201,10 +205,16 @@ try {
     ...Object.keys(pageTitles),
     ...products.map((p) => '/product/' + p.slug),
   ];
+  const siteBase =
+    process.env.DEPLOY_TARGET === 'github-pages' ? '/bareeq-coffee' : '';
   for (const route of routes) {
     const product = products.find((p) => route === '/product/' + p.slug);
     const title = product ? product.name : pageTitles[route] || 'Bareeq';
-    const html = createDocument(title, render(route), route);
+    const document = createDocument(title, render(route), route);
+    const html =
+      route === '/'
+        ? document.replace('</head>', staffRedirectScript(siteBase) + '</head>')
+        : document;
     const dir = outputPath(route);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'index.html'), versionAssets(html));
@@ -217,10 +227,7 @@ try {
     outputPath('404.html'),
     versionAssets(createDocument('Page not found', render('/404'), '/404')),
   );
-  // GitHub Pages can serve the custom 404 document for a deep staff URL before
-  // looking up a nested index file. Keep a deterministic fallback for those
-  // three protected entrypoints.
-  const staffFallback = `<script>(function(){var p=location.pathname.replace(/\\/$/,'');var m={'/bareeq-coffee/dashboard':'/bareeq-coffee/dashboard/index.html','/dashboard':'/bareeq-coffee/dashboard/index.html','/bareeq-coffee/founder':'/bareeq-coffee/founder/index.html','/founder':'/bareeq-coffee/founder/index.html','/bareeq-coffee/cashier':'/bareeq-coffee/cashier/index.html','/cashier':'/bareeq-coffee/cashier/index.html'};if(m[p]&&location.pathname!==m[p])location.replace(m[p]);var h=location.hash.replace(/^#/,'');if(m[h])location.replace(m[h]);})();</script>`;
+  const staffFallback = staffRedirectScript(siteBase, true);
   fs.writeFileSync(
     outputPath('404.html'),
     fs
@@ -246,10 +253,7 @@ try {
           if (entry.name.endsWith('.html')) {
             source = source
               .replaceAll('href="/', 'href="/bareeq-coffee/')
-              .replaceAll('src="/', 'src="/bareeq-coffee/')
-              .replaceAll('"/founder"', '"/bareeq-coffee/founder"')
-              .replaceAll('"/dashboard"', '"/bareeq-coffee/dashboard"')
-              .replaceAll('"/cashier"', '"/bareeq-coffee/cashier"');
+              .replaceAll('src="/', 'src="/bareeq-coffee/');
           } else if (entry.name.endsWith('.webmanifest')) {
             source = source
               .replaceAll(
@@ -257,12 +261,12 @@ try {
                 '"id": "/bareeq-coffee/track-order/"',
               )
               .replaceAll(
-                '"start_url":"/founder"',
-                '"start_url":"/bareeq-coffee/founder/"',
+                '"start_url":"/dashboard/"',
+                '"start_url":"/bareeq-coffee/dashboard/"',
               )
               .replaceAll(
-                '"start_url": "/founder"',
-                '"start_url": "/bareeq-coffee/founder/"',
+                '"start_url": "/dashboard/"',
+                '"start_url": "/bareeq-coffee/dashboard/"',
               )
               .replaceAll('"id":"/founder"', '"id":"/bareeq-coffee/founder"')
               .replaceAll('"id": "/founder"', '"id": "/bareeq-coffee/founder"');
@@ -279,6 +283,10 @@ try {
       }
     };
     walk(outputDirectory);
+  }
+  for (const legacy of ['cashier', 'founder']) {
+    fs.mkdirSync(outputPath(legacy), { recursive: true });
+    writeOutput(legacy + '/index.html', createStaffRedirect(siteBase));
   }
   const workerPath = outputPath('sw.js');
   fs.writeFileSync(

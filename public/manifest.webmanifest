@@ -1,8 +1,8 @@
 {
- "name":"Bareeq Founder",
+ "name":"Bareeq Staff",
  "short_name":"Bareeq",
  "id":"/founder",
- "start_url":"/founder",
+ "start_url":"/dashboard/",
  "scope":"/",
  "display":"standalone",
  "background_color":"#f8f3ea",

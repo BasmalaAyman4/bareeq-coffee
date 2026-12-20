@@ -115,14 +115,29 @@ test('cashier service worker precaches the versioned shell and leaves API reques
   });
   await task;
   assert.ok(fixtures.has(scope + 'app.js?v=test-build'));
-  for (const route of ['cashier', 'dashboard']) {
+  handlers.get('fetch')({
+    request: { method: 'GET', mode: 'navigate', url: scope + 'dashboard/' },
+    respondWith: (promise) => {
+      task = promise;
+    },
+  });
+  assert.equal(await (await task).text(), scope + 'dashboard/index.html');
+  for (const route of ['cashier', 'founder']) {
+    assert.ok(!fixtures.has(scope + route + '/index.html'));
     handlers.get('fetch')({
-      request: { method: 'GET', mode: 'navigate', url: scope + route + '/' },
-      respondWith: (promise) => {
-        task = promise;
+      request: {
+        method: 'GET',
+        mode: 'navigate',
+        url: scope + route + '/?order=123',
+      },
+      respondWith: (response) => {
+        task = response;
       },
     });
-    assert.equal(await (await task).text(), scope + route + '/index.html');
+    assert.equal(
+      (await task).headers.get('location'),
+      scope + 'dashboard/?order=123',
+    );
   }
   for (const request of [
     { method: 'POST', url: scope + 'cashier/' },
@@ -311,4 +326,34 @@ test('signed offline workspace refuses tampering, another device and expired aut
     verifyCounterWorkspace(signed, key, scope, 200),
     /LEASE_EXPIRED/,
   );
+});
+
+test('legacy staff entry documents redirect with bookmark state', async () => {
+  const { staffRedirectScript } = await import('../scripts/document.mjs');
+  const { runInNewContext } = await import('node:vm');
+  for (const base of ['', '/bareeq-coffee']) {
+    for (const [route, expected] of [
+      ['/cashier/?order=123#receipt', '/dashboard/?order=123#receipt'],
+      [
+        '/founder/index.html?view=inventory_overview',
+        '/dashboard/?view=inventory_overview',
+      ],
+      ['/#/cashier?order=123', '/dashboard/?order=123'],
+      ['/dashboard/?order=123', '/dashboard/index.html?order=123'],
+    ]) {
+      const url = new URL(base + route, 'https://example.test');
+      let replacement;
+      runInNewContext(staffRedirectScript(base, true).slice(8, -9), {
+        location: {
+          pathname: url.pathname,
+          search: url.search,
+          hash: url.hash,
+          replace: (value) => {
+            replacement = value;
+          },
+        },
+      });
+      assert.equal(replacement, base + expected);
+    }
+  }
 });

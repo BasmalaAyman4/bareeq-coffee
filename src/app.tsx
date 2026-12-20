@@ -17,9 +17,6 @@ import { usePathname } from './router';
 import { pageTitles } from './routes';
 import { I18nProvider } from './i18n/i18n-provider';
 
-import { FounderPage } from './pages/founder';
-import { CashierPage } from './pages/cashier';
-
 export function App() {
   return (
     <I18nProvider>
@@ -53,10 +50,6 @@ function StorefrontAndStaff({ path }: { path: string }) {
     switch (path) {
       case '/dashboard':
         return <Dashboard />;
-      case '/founder':
-        return <FounderPage />;
-      case '/cashier':
-        return <CashierPage />;
       case '/':
         return <Home />;
       case '/menu':
@@ -87,7 +80,7 @@ function StorefrontAndStaff({ path }: { path: string }) {
     }
   }
 
-  const isStaffRoute = ['/dashboard', '/founder', '/cashier'].includes(path);
+  const isStaffRoute = path === '/dashboard';
 
   return (
     <>

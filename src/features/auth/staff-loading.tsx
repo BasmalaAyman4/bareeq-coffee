@@ -1,5 +1,5 @@
 import { useCopy } from '@/i18n/i18n-provider';
-export function StaffLoading({ founder }: { founder: boolean | null }) {
+export function StaffLoading() {
   const tr = useCopy();
 
   return (
@@ -16,13 +16,7 @@ export function StaffLoading({ founder }: { founder: boolean | null }) {
         />
         <span className="mb-4 size-6 animate-spin rounded-full border-2 border-bareeq-burgundy/20 border-t-bareeq-burgundy" />
         <strong className="text-bareeq-espresso">
-          {tr('Opening')}{' '}
-          {founder === null
-            ? tr('staff')
-            : founder
-              ? tr('Founder')
-              : tr('Cashier')}{' '}
-          {tr('workspace')}
+          {tr('Opening')} {tr('staff')} {tr('workspace')}
         </strong>
         <p className="mt-2 text-sm text-bareeq-espresso/60">
           {tr('Checking your secure session…')}

@@ -10,7 +10,6 @@ import { useI18n } from '@/i18n/i18n-provider';
 
 import type { DashboardController } from '@/features/dashboard/hooks/use-dashboard';
 export function StaffLogin({
-  founder,
   session,
   email,
   setEmail,
@@ -24,7 +23,6 @@ export function StaffLogin({
   run,
 }: Pick<
   DashboardController,
-  | 'founder'
   | 'session'
   | 'email'
   | 'setEmail'
@@ -56,24 +54,13 @@ export function StaffLogin({
             alt={tr('Bareeq')}
           />
           <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.18em] text-bareeq-gold">
-            {tr('Bareeq')}{' '}
-            {founder === null
-              ? 'Staff'
-              : founder
-                ? tr('Founder')
-                : tr('Cashier')}
+            {tr('Bareeq')} {tr('Staff')}
           </p>
           <h1 className="!mb-2 !text-3xl !leading-tight !text-bareeq-espresso sm:!text-4xl">
             {t('welcomeBack')}
           </h1>
           <p className="m-0 text-sm leading-6 text-bareeq-espresso/60">
-            {tr('Sign in to open your')}{' '}
-            {founder === null
-              ? 'café'
-              : founder
-                ? 'café management'
-                : 'counter'}{' '}
-            {tr('workspace.')}
+            {tr('Sign in to open your')} {tr('staff')} {tr('workspace.')}
           </p>
         </div>
         {session ? (

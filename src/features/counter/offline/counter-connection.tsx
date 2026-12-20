@@ -1,10 +1,14 @@
-import { useEffect, useState } from 'react';
-import { config } from '@/lib/supabase';
+import { useEffect } from 'react';
 import { basePath } from '@/router';
-import { watchCounterConnection, type BackendConnection } from './connectivity';
+import type { BackendConnection } from './connectivity';
 
-export function CounterConnection({ isArabic }: { isArabic: boolean }) {
-  const [status, setStatus] = useState<BackendConnection>('checking');
+export function CounterConnection({
+  isArabic,
+  status,
+}: {
+  isArabic: boolean;
+  status: BackendConnection;
+}) {
   useEffect(() => {
     if ('serviceWorker' in navigator) {
       const scope = basePath() + '/';
@@ -14,20 +18,6 @@ export function CounterConnection({ isArabic }: { isArabic: boolean }) {
           // Continue using the online register if the shell cannot be installed.
         });
     }
-    return watchCounterConnection({
-      onStatus: setStatus,
-      probe: async (signal) => {
-        const response = await fetch(
-          config.url + '/rest/v1/products?select=id&limit=1',
-          {
-            headers: { apikey: config.key },
-            cache: 'no-store',
-            signal,
-          },
-        );
-        return response.ok;
-      },
-    });
   }, []);
 
   const label = {

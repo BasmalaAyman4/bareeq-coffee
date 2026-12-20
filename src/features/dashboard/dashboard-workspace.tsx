@@ -13,12 +13,15 @@ import { DashboardHeader } from './layout/dashboard-header';
 import { DashboardLayout } from './layout/dashboard-layout';
 import { DashboardSidebar } from './layout/dashboard-sidebar';
 
-export function Dashboard({ roleHint = null }: { roleHint?: boolean | null }) {
+export function Dashboard() {
   const tr = useCopy();
 
-  const controller = useDashboard(roleHint);
+  const controller = useDashboard();
   const offline = useOfflineRegister(
-    roleHint !== true && controller.identity.data?.role !== 'founder'
+    (!controller.identity.data ||
+      controller.identity.data.role === 'cashier') &&
+      !controller.identity.data?.changeRequired &&
+      !isStaffAccessDenied(controller.identity.error)
       ? (controller.userId ?? undefined)
       : undefined,
   );
@@ -35,14 +38,13 @@ export function Dashboard({ roleHint = null }: { roleHint?: boolean | null }) {
     setView,
   } = controller;
   const offlineAccess =
-    roleHint !== true &&
     !founder &&
     session &&
     offline.disconnected &&
     !!offline.register &&
     !identity.data?.changeRequired &&
     !isStaffAccessDenied(identity.error);
-  if (loading && !offlineAccess) return <StaffLoading founder={founder} />;
+  if (loading && !offlineAccess) return <StaffLoading />;
   if (session && identity.data?.changeRequired)
     return (
       <main className="staff-login">
@@ -68,7 +70,11 @@ export function Dashboard({ roleHint = null }: { roleHint?: boolean | null }) {
         />
       )}
       header={({ openMobile }) => (
-        <DashboardHeader {...controller} openMobile={openMobile} />
+        <DashboardHeader
+          {...controller}
+          counterConnection={offline.connection}
+          openMobile={openMobile}
+        />
       )}
       modal={<OrderDetailsModal {...controller} />}
     >

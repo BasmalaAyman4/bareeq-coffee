@@ -8,7 +8,6 @@ import {
   isStaffPrivateQuery,
 } from './staff-session-policy';
 export function useStaffSession(
-  expectedFounder: boolean | null,
   setSelected: Dispatch<SetStateAction<any>>,
   setReceipt: Dispatch<SetStateAction<string>>,
 ) {
@@ -44,8 +43,7 @@ export function useStaffSession(
     identity.data.user === userId &&
     !isStaffAccessDenied(identity.error) &&
     !identity.data.changeRequired &&
-    (expectedFounder === null ||
-      identity.data.role === (expectedFounder ? 'founder' : 'cashier')),
+    (identity.data.role === 'founder' || identity.data.role === 'cashier'),
   );
 
   return {

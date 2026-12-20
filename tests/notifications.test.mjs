@@ -403,11 +403,11 @@ for (const scope of [
     vm.runInContext(fs.readFileSync('public/sw.js', 'utf8'), context);
     assert.equal(
       vm.runInContext("orderUrl('/founder?order=123')", context),
-      scope + 'founder?order=123',
+      scope + 'dashboard/?order=123',
     );
     assert.equal(
       vm.runInContext("orderUrl('/cashier?order=456')", context),
-      scope + 'cashier?order=456',
+      scope + 'dashboard/?order=456',
     );
     assert.equal(
       vm.runInContext("orderUrl('https://untrusted.example/path')", context),
